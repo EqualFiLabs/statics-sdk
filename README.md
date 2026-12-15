@@ -91,16 +91,13 @@ token, finalize it with `buildCreatePreparedBasketTransaction`, or use
 for bounded batches. Only the first creation transaction pays the basket fee.
 Each batch pays the POL activation fee only for the pools it activates.
 
-The `@statics-protocol/sdk/basket-conversion` entry point prices USDG-funded
-exact basket output buys and exact basket input sells. Supply a reviewed market
-for the target chain and one direct v4 PoolKey per constituent, ordered as on
-the Diamond. Use `null` for USDG itself. `quoteReviewedBasketConversion` reads and
-prices the legs at the same block, returns per-leg and total bounds, and sets a
-deadline. Verify the returned zap against the deployment manifest, then approve
-only the quoted maximum USDG input or exact basket input. Simulate from the
-actual payer after approval and obtain a fresh quote if it expires or the
-reviewed bounds fail. Governance can authorize or revoke a zap for a single
-basket with `buildSetBasketDistributorCall`.
+Use `quoteBasketConversion` from `@statics-protocol/sdk/basket-conversion` to
+prepare exact-share USDG buys or sells through the direct zap or typed router.
+Pass caller-supplied v4 paths or load the onchain preset. The quote includes
+the constituent fee amounts, spending bounds, and any approval calldata. A
+sale checks spendable shares against wallet credit locks. Simulate the prepared
+call after approval and immediately before submission. See the
+[basket conversion guide](docs/basket-conversion.md).
 
 `buildCreateBasketTransaction` returns basket creation calldata and the native `value` that must accompany it. Callers should read the current
 `creationFee()` and `protocolPolActivationFee()` from the Diamond immediately
