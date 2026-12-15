@@ -66,11 +66,10 @@ the WETH remainder to the active distributor. Activation forwards its exact
 STATICS cost to the treasury and never burns STATICS.
 
 `splitSwapFee` mirrors the bilateral swap-fee split across protocol-owned
-liquidity, deposited BasketToken positions, global Statics stakers, the fixed
+liquidity, eligible BasketToken wallets, global Statics stakers, the fixed
 5% pool creator, and treasury. The configurable class shares always total 9,500
 basis points and the creator share is a fixed 500. Treasury receives division
-dust. An unavailable basket-staker allocation redirects to protocol-owned
-liquidity when its effective share is nonzero and to treasury when it is zero.
+dust. An unavailable wallet-holder allocation redirects to treasury.
 An unavailable Statics-staker allocation redirects to treasury. The creator
 share never falls back.
 
@@ -79,28 +78,35 @@ share never falls back.
 `quoteMint` and `quoteRedeem` select the greatest qualifying static fee tier
 and reproduce the aggregate-supply rounding used onchain. Use the Diamond's
 quotes when building transactions against current supply. Mint and redemption
-fees accrue in constituent assets. Governance sets one staker share per basket
+fees accrue in constituent assets. Governance sets one holder share per basket
 with `buildSetBasketMintRedemptionStakerShareBpsCall`. That share defaults to
 100%, with the remainder going to Treasury. Treasury receives the full fee
-when the basket has no eligible stake or the constituent is reward-restricted.
+when the basket has no eligible wallet shares or the constituent cannot be rewarded.
 
-Use `buildBasketCreationConfigurationHashCall` to check the exact launch terms,
+Wallet reward reads and claim builders are available from `@statics-protocol/sdk/basket-wallet`.
+Read `walletEligibility` from the BasketToken's reward ledger for pending shares
+and their exact eligibility time. Use `basketHolderEarned` and claim each reward
+asset independently. Historical credits remain claimable after exit.
+
+Read `spendableBalanceOf` before borrowing, transferring, or redeeming.
+`buildBorrowCall` and `buildBorrowAndProvideLiquidityCall` lock wallet shares.
+Repayment, extension, and recovery use the loan ID. Use the lending and wallet
+token error ABIs to decode borrower authorization and spendability failures.
+
+Use `readBasketCreationConfigurationHash` to read the commitment from the Diamond,
 then `buildPrepareBasketTokenCall` to prepare the token. After verifying the
 token, finalize it with `buildCreatePreparedBasketTransaction`, or use
 `buildCreateStagedBasketTransaction` and `buildContinueBasketLaunchTransaction`
 for bounded batches. Only the first creation transaction pays the basket fee.
 Each batch pays the POL activation fee only for the pools it activates.
 
-The `@statics-protocol/sdk/basket-conversion` entry point prices USDG-funded
-exact basket output buys and exact basket input sells. Supply a reviewed market
-for the target chain and one direct v4 PoolKey per constituent, ordered as on
-the Diamond. Use `null` for USDG itself. `quoteReviewedBasketConversion` reads and
-prices the legs at the same block, returns per-leg and total bounds, and sets a
-deadline. Verify the returned zap against the deployment manifest, then approve
-only the quoted maximum USDG input or exact basket input. Simulate from the
-actual payer after approval and obtain a fresh quote if it expires or the
-reviewed bounds fail. Governance can authorize or revoke a zap for a single
-basket with `buildSetBasketDistributorCall`.
+Use `quoteBasketConversion` from `@statics-protocol/sdk/basket-conversion` to
+prepare exact-share USDG buys or sells through the direct zap or typed router.
+Pass caller-supplied v4 paths or load the onchain preset. The quote includes
+the constituent fee amounts, spending bounds, and any approval calldata. A
+sale checks spendable shares against wallet credit locks. Simulate the prepared
+call after approval and immediately before submission. See the
+[basket conversion guide](docs/basket-conversion.md).
 
 `buildCreateBasketTransaction` returns basket creation calldata and the native `value` that must accompany it. Callers should read the current
 `creationFee()` and `protocolPolActivationFee()` from the Diamond immediately
@@ -140,9 +146,7 @@ sent to the account are likewise outside the recovery surface.
 Read `positionCreationFee()` immediately before any direct or atomic Position
 creation and attach that exact native `value` to the transaction. The payable
 builders encode calldata only; transaction value remains an explicit wallet
-request field. Reusing an existing Position through `stake`,
-`stakeRiskShares`, `depositBasketCollateral`, or `mintBasketCollateral` does
-not pay the fee again. Zero means free Position creation.
+request field. The fee applies only to a new Position. Zero means free Position creation.
 
 `tokenURI(positionId)` returns minimal PositionNFT account metadata. Generated
 SVG identity belongs to the separate 5,555-token Genesis collection, whose
@@ -420,11 +424,9 @@ deployment-configured native LP fee in exact pips and the separate input/output 
 the checked-in Robinhood defaults are 3,000 native-fee pips and 50 hook-fee
 basis points on each leg. `splitSwapFee` carves the fixed 5% creator share first,
 then applies the pool-class allocation among protocol-owned liquidity,
-basket-stakers where applicable, global Statics stakers, and treasury. An
-unavailable basket-staker share routes to protocol-owned liquidity (or to
-treasury when the effective POL share is zero), an
-unavailable Statics-staker share routes to treasury, the creator share never
-falls back, and treasury absorbs rounding dust. Activated POL shares accumulate
+eligible BasketToken holders, global Statics stakers, and treasury. Treasury receives
+unavailable holder and Statics-staker shares and absorbs rounding dust. The creator
+share always goes to the pool creator. Activated POL shares accumulate
 as claim-backed, PoolId-local inventory until permissionless settlement into
 Diamond custody.
 

@@ -10,6 +10,7 @@ import {
   type Address,
   type ContractEventArgs,
   type Hex,
+  type PublicClient,
 } from "viem";
 import { staticsBatchRewardsAbi, staticsAggregatedBatchRewardsAbi } from "./batch-rewards.js";
 import { staticsRangeGaugeAbi } from "./range-gauges.js";
@@ -18,6 +19,10 @@ import { staticsMarketTapeAbi, staticsSwapCallbackAbi } from "./market-tape.js";
 import { staticsPositionMarketAbi } from "./position-market.js";
 import { staticsBasketDistributorAbi } from "./basket-conversion.js";
 import { staticsPoolCreatorAbi } from "./pool-creators.js";
+import {
+  staticsBasketHolderRewardsAbi, staticsBasketWalletTokenAbi, staticsWalletCreditAbi,
+  type LiquidityParams,
+} from "./basket-wallet.js";
 
 export { robinhoodChain } from "./generated/robinhoodChain.js";
 export * from "./gauge-incentives.js";
@@ -27,6 +32,7 @@ export * from "./pool-creators.js";
 export * from "./range-gauges.js";
 export * from "./batch-rewards.js";
 export * from "./basket-conversion.js";
+export * from "./basket-wallet.js";
 
 export const BPS = 10_000n;
 export const PIPS = 1_000_000n;
@@ -106,9 +112,7 @@ export type MorphoPosition = {
 
 export type StaticsMorphoMarket = {
   params: MorphoMarketParams;
-  kind: number;
   mode: number;
-  basketId: bigint;
 };
 
 export type StaticsMorphoPosition = {
@@ -764,7 +768,7 @@ export type BorrowQuote = {
 };
 
 export type LoanSnapshot = {
-  positionId: bigint;
+  borrower: Address;
   basketId: bigint;
   collateralShares: bigint;
   feeShares: bigint;
@@ -776,8 +780,6 @@ export type LoanSnapshot = {
 };
 
 export type PositionPortfolioCounts = {
-  basketCount: bigint;
-  loanCount: bigint;
   globalRewardAssetCount: bigint;
   riskSeriesCount: bigint;
   morphoMarketCount: bigint;
@@ -796,16 +798,6 @@ export type EffectiveCanonicalFees = {
   lpFeePips: bigint;
   inputFeePips: bigint;
   outputFeePips: bigint;
-};
-
-export type LiquidityParams = {
-  asset: Address;
-  tickLower: number;
-  tickUpper: number;
-  liquidity: bigint;
-  amount0Max: bigint;
-  amount1Max: bigint;
-  deadline: bigint;
 };
 
 export type V4PoolKey = {
@@ -953,7 +945,7 @@ export function quoteExactOutputHookFee(netAmount: bigint, hookFeePips: bigint):
 export function splitSwapFee(
   chargedAmount: bigint,
   configuration: SwapFeeConfiguration,
-  basketStakersEligible: boolean,
+  basketHolderRewardAvailable: boolean,
   staticsStakersEligible: boolean,
 ): SwapFeeSplit {
   const shareTotal = configuration.polShareBps + configuration.basketStakerShareBps + configuration.staticsStakerShareBps
@@ -969,19 +961,15 @@ export function splitSwapFee(
     || configuration.treasuryShareBps < 0n
     || shareTotal !== CONFIGURABLE_SHARE_BPS
   ) throw new Error("invalid swap fee split");
-  // Carve the fixed creator share first, then apply the configurable profile shares. Fallback policy
-  // mirrors StaticsSwapFeeHook._computeShares: an unavailable basket-staker share routes to POL, or to
-  // treasury when the effective POL share is zero; an unavailable Statics-staker share routes to
-  // treasury; the creator share never falls back and treasury absorbs the rounding dust.
+  // Follow the canonical basket hook's holder and global staking fallbacks. Treasury also receives rounding dust.
   const creatorAmount = mulDivDown(chargedAmount, CREATOR_SHARE_BPS, BPS);
-  let polAmount = mulDivDown(chargedAmount, configuration.polShareBps, BPS);
+  const polAmount = mulDivDown(chargedAmount, configuration.polShareBps, BPS);
   let basketStakerAmount = mulDivDown(chargedAmount, configuration.basketStakerShareBps, BPS);
   let staticsStakerAmount = mulDivDown(chargedAmount, configuration.staticsStakerShareBps, BPS);
   let treasuryAmount =
     chargedAmount - polAmount - basketStakerAmount - staticsStakerAmount - creatorAmount;
-  if (basketStakerAmount !== 0n && !basketStakersEligible) {
-    if (configuration.polShareBps !== 0n) polAmount += basketStakerAmount;
-    else treasuryAmount += basketStakerAmount;
+  if (!basketHolderRewardAvailable) {
+    treasuryAmount += basketStakerAmount;
     basketStakerAmount = 0n;
   }
   if (!staticsStakersEligible) {
@@ -1334,6 +1322,8 @@ export const staticsAbi = [
   ...staticsBatchRewardsAbi,
   ...staticsAggregatedBatchRewardsAbi,
   ...staticsBasketDistributorAbi,
+  ...staticsWalletCreditAbi,
+  ...staticsBasketHolderRewardsAbi,
   ...parseAbi([
   `function createBasket(${basketLaunchTermsAbi}) payable returns (uint256 basketId,address token)`,
   `function prepareBasketToken(${basketLaunchTermsAbi},uint256 tokenNonce) returns (bytes32 preparationId,uint256 basketId,address token)`,
@@ -1343,7 +1333,7 @@ export const staticsAbi = [
   "function basketLaunchProgress(uint256 basketId) view returns (uint256 completedPools,uint256 basketShares,uint256[] assetDebits)",
   "function preparedBasketContracts(bytes32 preparationId) view returns (uint256 basketId,address token,bool finalized)",
   "function cancelBasketLaunch(uint256 basketId)",
-  `function basketCreationConfigurationHash(${basketLaunchTermsAbi}) pure returns (bytes32)`,
+  `function basketCreationConfigurationHash(${basketLaunchTermsAbi}) view returns (bytes32)`,
   "event BasketLaunchProgress(uint256 indexed basketId,uint256 completedPools,uint256 totalPools)",
   "event BasketLaunchCancelled(uint256 indexed basketId)",
   "function setBasketMintRedemptionStakerShareBps(uint256 basketId,uint16 shareBps)",
@@ -1356,7 +1346,6 @@ export const staticsAbi = [
   "function markBasketAssetImpaired(uint256 basketId,address asset)",
   "function isBasketAssetImpaired(uint256 basketId,address asset) view returns (bool)",
   "function redeemImpaired(uint256 basketId,uint256 shares,address receiver,uint256[] minAmountsOut) returns (uint256[] amountsOut)",
-  "function redeemImpairedBasketCollateral(uint256 positionId,uint256 basketId,uint256 shares,address receiver,uint256[] minAmountsOut) returns (uint256[] amountsOut)",
   "function quoteRedeemImpaired(uint256 basketId,uint256 shares) view returns (uint256[] amountsOut)",
   "event BasketAssetImpaired(uint256 indexed basketId,address indexed asset)",
   "event BasketImpairedRedeemed(uint256 indexed basketId,address indexed owner,address indexed receiver,uint256 shares)",
@@ -1368,17 +1357,6 @@ export const staticsAbi = [
   "function basketIdOf(address token) view returns (uint256 basketId,bool exists)",
   "function vaultBalance(uint256 basketId,address asset) view returns (uint256)",
   "function feeSharesFor(uint256 basketId,bool mintAction,uint256 actionShares) view returns (uint256 feeShares)",
-  "function createAndDepositBasketCollateral(uint256 basketId,uint256 shares,address receiver) payable returns (uint256 positionId)",
-  "function depositBasketCollateral(uint256 positionId,uint256 basketId,uint256 shares)",
-  "function withdrawBasketCollateral(uint256 positionId,uint256 basketId,uint256 shares,address receiver)",
-  "function createAndMintBasketCollateral(uint256 basketId,uint256 shares,address receiver,uint256[] maxAmountsIn) payable returns (uint256 positionId,uint256[] amountsIn)",
-  "function mintBasketCollateral(uint256 positionId,uint256 basketId,uint256 shares,uint256[] maxAmountsIn) returns (uint256[] amountsIn)",
-  "function redeemBasketCollateral(uint256 positionId,uint256 basketId,uint256 shares,address receiver,uint256[] minAmountsOut) returns (uint256[] amountsOut)",
-  "function basketCollateralPosition(uint256 positionId,uint256 basketId) view returns ((uint256 depositedShares,uint256 lockedShares,uint256 rewardEligibleAt) position)",
-  "function getBasketRewardAssets(uint256 basketId) view returns (address[] assets)",
-  "function getBasketRewards(uint256 positionId,uint256 basketId) view returns (address[] assets,uint256[] amounts)",
-  "function claimBasketRewards(uint256 positionId,uint256 basketId,address receiver) returns (address[] assets,uint256[] amounts)",
-  "function basketRewardState(uint256 basketId,address asset) view returns ((uint256 totalEligibleShares,uint256 indexRay,uint256 indexedReserve,uint256 crystallizedReserve,uint256 totalClaimable) state)",
   "function createAndStake(uint256 amount,address receiver,address[] rewardAssets) payable returns (uint256 positionId)",
   "function stake(uint256 positionId,uint256 amount)",
   "function unstake(uint256 positionId,uint256 amount,address receiver)",
@@ -1431,7 +1409,7 @@ export const staticsAbi = [
   "function pendingGenesisRecovery() view returns (uint256)",
   "function genesisRewardCustodyAccount() pure returns (bytes32)",
   "function initializeMorphoIntegration(address morpho,address usdStx,uint16 syncBountyBps)",
-  "function registerMorphoMarket((address loanToken,address collateralToken,address oracle,address irm,uint256 lltv) params,uint8 kind,uint256 basketId,uint8 mode) returns (bytes32 marketId)",
+  "function registerMorphoMarket((address loanToken,address collateralToken,address oracle,address irm,uint256 lltv) params,uint8 mode) returns (bytes32 marketId)",
   "function setMorphoMarketMode(bytes32 marketId,uint8 mode)",
   "function setMorphoSyncBountyBps(uint16 bountyBps)",
   "function setMorphoPerformanceFeeConfig(address router,uint16 feeBps,uint16 operatorShareBps)",
@@ -1450,7 +1428,7 @@ export const staticsAbi = [
   "function morpho() view returns (address)",
   "function morphoUsdStx() view returns (address)",
   "function morphoAccount(uint256 positionId) view returns (address account,bool deployed)",
-  "function morphoMarket(bytes32 marketId) view returns (((address loanToken,address collateralToken,address oracle,address irm,uint256 lltv) params,uint8 kind,uint8 mode,uint256 basketId) config)",
+  "function morphoMarket(bytes32 marketId) view returns (((address loanToken,address collateralToken,address oracle,address irm,uint256 lltv) params,uint8 mode) config)",
   "function morphoPositionMarket(uint256 positionId,bytes32 marketId) view returns ((uint256 trackedCollateral,uint256 actualCollateral,uint256 untrackedSurplus,uint256 borrowShares,bool debtActive) position)",
   "function morphoMarketIdsOfPosition(uint256 positionId,uint256 cursor,uint256 limit) view returns (bytes32[] marketIds,uint256 nextCursor)",
   "function enforceMorphoAccountEmpty(uint256 positionId) view",
@@ -1458,7 +1436,7 @@ export const staticsAbi = [
   "function morphoSyncBounty(address keeper,address asset) view returns (uint256)",
   "function morphoPerformanceFeeConfig() view returns (address router,uint16 feeBps,uint16 operatorShareBps)",
   "event MorphoIntegrationInitialized(address indexed morpho,address indexed usdStx,uint16 syncBountyBps)",
-  "event MorphoMarketRegistered(bytes32 indexed marketId,address indexed collateralToken,uint8 kind,uint256 basketId,uint8 mode)",
+  "event MorphoMarketRegistered(bytes32 indexed marketId,address indexed collateralToken,uint8 mode)",
   "event MorphoMarketModeChanged(bytes32 indexed marketId,uint8 previousMode,uint8 newMode)",
   "event MorphoAccountDeployed(uint256 indexed positionId,address indexed account)",
   "event MorphoCollateralDeployed(uint256 indexed positionId,bytes32 indexed marketId,uint256 assets)",
@@ -1479,16 +1457,6 @@ export const staticsAbi = [
   "function partnerDistributionTipBps() view returns (uint16)",
   "function protocolRevenueLiabilities(address asset) view returns (uint256 creator,uint256 partner)",
   "function distributePartnerRevenue(address recipient,address asset) returns (uint256 distributed,uint256 tip)",
-  "function borrow(uint256 positionId,uint256 basketId,uint256 sharesIn,address receiver) returns (uint256 loanId,uint256[] principals)",
-  "function repay(uint256 loanId)",
-  "function extend(uint256 loanId,uint256[] grossAmountsIn) returns (uint256[] receivedAmounts)",
-  "function recover(uint256 loanId)",
-  "function quoteBorrow(uint256 basketId,uint256 sharesIn) view returns ((uint256 feeShares,uint256 collateralShares,uint256 debtShares,uint256 penaltyShares,address[] assets,uint256[] principals) result)",
-  "function quoteRecovery(uint256 loanId) view returns ((uint256 recoverableAt,uint256 burnShares,uint256 unlockedShares,address[] assets,uint256[] callerAmounts,uint256[] protocolAmounts) result)",
-  "function quoteExtension(uint256 loanId) view returns (address[] assets,uint256[] requiredFees)",
-  "function loan(uint256 loanId) view returns ((uint256 positionId,uint256 basketId,uint256 collateralShares,uint256 feeShares,uint256 debtShares,uint256 penaltyShares,uint40 maturity,address[] assets,uint256[] principals) result)",
-  "function outstandingPrincipal(uint256 basketId,address asset) view returns (uint256)",
-  "function recoveryGracePeriod() view returns (uint256)",
   "function flashLoan(uint256 basketId,uint256 shares,address receiver,bytes data)",
   "function quoteFlashLoan(uint256 basketId,uint256 shares) view returns (address[] assets,uint256[] amounts,uint256[] fees)",
   "function flashLoanAsset(address asset,uint256 amount,address receiver,bytes data)",
@@ -1516,9 +1484,7 @@ export const staticsAbi = [
   "function positionState(uint256 tokenId) view returns ((bool exists,uint256 stateNonce,uint256 activeLegCount,uint256 unresolvedObligationCount) state)",
   "function isLegActive(uint256 tokenId,bytes32 legKey) view returns (bool)",
   "function isPositionClosable(uint256 tokenId) view returns (bool)",
-  "function positionPortfolioCounts(uint256 positionId) view returns ((uint256 basketCount,uint256 loanCount,uint256 globalRewardAssetCount,uint256 riskSeriesCount,uint256 morphoMarketCount) counts)",
-  "function basketIdsOfPosition(uint256 positionId,uint256 cursor,uint256 limit) view returns (uint256[] basketIds,uint256 nextCursor)",
-  "function loanIdsOfPosition(uint256 positionId,uint256 cursor,uint256 limit) view returns (uint256[] loanIds,uint256 nextCursor)",
+  "function positionPortfolioCounts(uint256 positionId) view returns ((uint256 globalRewardAssetCount,uint256 riskSeriesCount,uint256 morphoMarketCount) counts)",
   "function riskSeriesIdsOfPosition(uint256 positionId,uint256 cursor,uint256 limit) view returns (uint256[] seriesIds,uint256 nextCursor)",
   "function quarantineBasket(uint256 basketId)",
   "function releaseBasketQuarantine(uint256 basketId)",
@@ -1612,7 +1578,6 @@ export const staticsAbi = [
   "function liquidityIntegration() view returns (address poolManager,address hook,bool installed)",
   "function unwindBasketLiquidity(uint256 basketId,address asset)",
   "function basketLiquidityUnwound(uint256 basketId,address asset) view returns (bool unwound)",
-  "function borrowAndProvideLiquidity(uint256 positionId,uint256 basketId,uint256 sharesIn,(address asset,int24 tickLower,int24 tickUpper,uint256 liquidity,uint256 amount0Max,uint256 amount1Max,uint256 deadline)[] pools,address lpRecipient) returns (uint256 loanId,uint256[] v4TokenIds)",
   "function treasury() view returns (address)",
   "function creationFee() view returns (uint256 amount)",
   "event PeggedMintedAndRecombined(address indexed caller,address indexed receiver,uint256 indexed peggedProfileId,uint256 volatileProfileId,uint256 seriesId,uint256 riskSharesBurned,uint256 peggedCollateralIn,uint256 staticsDollarMintedAndBurned,uint256 volatileCollateralOut)",
@@ -1632,15 +1597,6 @@ export const staticsAbi = [
   "event PositionLegDetached(uint256 indexed tokenId,bytes32 indexed legKey,uint256 stateNonce)",
   "event PositionStateChanged(uint256 indexed tokenId,uint256 stateNonce,uint256 activeLegCount,uint256 unresolvedObligationCount)",
   "event Transfer(address indexed from,address indexed to,uint256 indexed tokenId)",
-  "event BasketCollateralDeposited(uint256 indexed positionId,uint256 indexed basketId,address indexed payer,uint256 shares)",
-  "event BasketCollateralWithdrawn(uint256 indexed positionId,uint256 indexed basketId,address indexed receiver,uint256 shares)",
-  "event BasketCollateralRedeemed(uint256 indexed positionId,uint256 indexed basketId,address indexed receiver,uint256 shares)",
-  "event LoanOriginated(uint256 indexed loanId,uint256 indexed positionId,uint256 indexed basketId,address operator,address receiver,uint256 sharesIn,uint256 feeShares,uint256 collateralShares,uint256 debtShares,uint256 penaltyShares,uint40 maturity)",
-  "event LoanRepaid(uint256 indexed loanId,uint256 indexed positionId,address indexed payer)",
-  "event LoanExtended(uint256 indexed loanId,uint40 maturity)",
-  "event LoanExtensionFeePaid(uint256 indexed loanId,address indexed asset,uint256 requiredFee,uint256 receivedFee)",
-  "event LoanRecovered(uint256 indexed loanId,uint256 indexed positionId,address indexed caller,uint256 burnedShares,uint256 unlockedShares)",
-  "event RecoveryPenaltyDistributed(uint256 indexed loanId,address indexed asset,uint256 callerAmount,uint256 callerReceived,uint256 protocolAmount)",
   "event BasketFlashLoan(uint256 indexed basketId,address indexed initiator,address indexed receiver,uint256 shares,uint256[] amounts,uint256[] fees)",
   "event AssetFlashLoan(address indexed asset,address indexed initiator,address indexed receiver,uint256 amount,uint256 fee)",
   "event SingleAssetFlashFeeBpsUpdated(uint16 previousFeeBps,uint16 newFeeBps)",
@@ -1713,13 +1669,6 @@ export const staticsAbi = [
   "event CanonicalPoolSyncedToManager(uint256 indexed basketId,address indexed asset,bytes32 indexed poolId,address manager)",
   "event ProtocolPolTreasuryAccrued(uint256 indexed basketId,address indexed sourcePoolAsset,address indexed rewardAsset,uint256 amount)",
   "event BasketLiquidityUnwound(uint256 indexed basketId,address indexed asset,bytes32 indexed poolId,uint256 constituentReleased,uint256 basketTokensBurned)",
-  "event BorrowedLiquidityPositionMinted(uint256 indexed loanId,uint256 indexed basketId,address indexed asset,uint256 v4TokenId,address recipient,uint256 liquidity,uint256 spent0,uint256 spent1,uint256 refund0,uint256 refund1)",
-  "event BorrowedLiquidityProvided(uint256 indexed loanId,uint256 indexed positionId,uint256 indexed basketId,address operator,address lpRecipient,uint256 sharesIn,uint256 basketSharesMinted,uint256[] v4TokenIds)",
-  "event BasketRewardAccrued(uint256 indexed basketId,address indexed asset,uint256 amount,uint256 indexRay)",
-  "event BasketRewardSettled(uint256 indexed positionId,uint256 indexed basketId,address indexed asset,uint256 amount)",
-  "event BasketRewardClaimed(uint256 indexed positionId,uint256 indexed basketId,address indexed asset,address receiver,uint256 amount)",
-  "event BasketRewardForfeited(uint256 indexed positionId,uint256 indexed basketId,address indexed asset,uint256 amount)",
-  "event BasketRewardDustRouted(uint256 indexed basketId,address indexed asset,uint256 amount)",
   ]),
   ...staticsRangeGaugeAbi,
   ...staticsGaugeIncentivesAbi,
@@ -1731,15 +1680,6 @@ export const staticsAbi = [
 
 export const staticsFlashAssetBorrowerAbi = parseAbi([
   "function onStaticsFlashLoanAsset(address initiator,address asset,uint256 amount,uint256 fee,bytes data) returns (bytes32)",
-]);
-
-export const staticsPositionPortfolioAbi = parseAbi([
-  "function positionPortfolioCounts(uint256 positionId) view returns ((uint256 basketCount,uint256 loanCount,uint256 globalRewardAssetCount,uint256 riskSeriesCount,uint256 morphoMarketCount) counts)",
-  "function basketIdsOfPosition(uint256 positionId,uint256 cursor,uint256 limit) view returns (uint256[] basketIds,uint256 nextCursor)",
-  "function loanIdsOfPosition(uint256 positionId,uint256 cursor,uint256 limit) view returns (uint256[] loanIds,uint256 nextCursor)",
-  "function globalRewardAssetsOfPosition(uint256 positionId,uint256 cursor,uint256 limit) view returns (address[] assets,uint256 nextCursor)",
-  "function riskSeriesIdsOfPosition(uint256 positionId,uint256 cursor,uint256 limit) view returns (uint256[] seriesIds,uint256 nextCursor)",
-  "function morphoMarketIdsOfPosition(uint256 positionId,uint256 cursor,uint256 limit) view returns (bytes32[] marketIds,uint256 nextCursor)",
 ]);
 
 export const staticsPositionPortfolioErrorAbi = parseAbi([
@@ -1993,11 +1933,10 @@ export type StaticsLiquidityEventName =
   | "BasketLiquidityUnwound"
   | "BorrowedLiquidityPositionMinted"
   | "BorrowedLiquidityProvided"
-  | "BasketRewardAccrued"
-  | "BasketRewardSettled"
-  | "BasketRewardClaimed"
-  | "BasketRewardForfeited"
-  | "BasketRewardDustRouted";
+  | "BasketHolderRewardsFunded"
+  | "BasketHolderRewardClaimed"
+  | "BasketHolderThirdPartyClaimsPreferenceSet"
+  | "BasketHolderRewardDustRouted";
 
 export type StaticsLiquidityEventArgs<Name extends StaticsLiquidityEventName> =
   ContractEventArgs<typeof staticsAbi, Name>;
@@ -2011,12 +1950,6 @@ export type StaticsPositionEventName =
   | "PositionLegDetached"
   | "PositionStateChanged"
   | "Transfer"
-  | "BasketCollateralDeposited"
-  | "BasketCollateralWithdrawn"
-  | "BasketCollateralRedeemed"
-  | "BasketRewardSettled"
-  | "BasketRewardClaimed"
-  | "BasketRewardForfeited"
   | "StakingPositionCreated"
   | "Staked"
   | "Unstaked"
@@ -2034,6 +1967,7 @@ export type StaticsLendingEventName =
   | "LoanRepaid"
   | "LoanExtended"
   | "LoanExtensionFeePaid"
+  | "LoanImpairedPrincipalWrittenOff"
   | "LoanRecovered"
   | "RecoveryPenaltyDistributed";
 
@@ -2067,7 +2001,7 @@ export type StaticsLiquidityManagerEventName =
 export type StaticsLiquidityManagerEventArgs<Name extends StaticsLiquidityManagerEventName> =
   ContractEventArgs<typeof staticsLiquidityManagerAbi, Name>;
 
-export const basketTokenAbi = parseAbi([
+const erc20PermitAbi = parseAbi([
   "function name() view returns (string)",
   "function symbol() view returns (string)",
   "function decimals() view returns (uint8)",
@@ -2080,8 +2014,10 @@ export const basketTokenAbi = parseAbi([
   "function DOMAIN_SEPARATOR() view returns (bytes32)",
 ]);
 
+export const basketTokenAbi = [...erc20PermitAbi, ...staticsBasketWalletTokenAbi] as const;
+
 export const staticsDollarTokenAbi = [
-  ...basketTokenAbi,
+  ...erc20PermitAbi,
   ...parseAbi([
     "function coreTokenKind() pure returns (bytes32)",
     "function pool() view returns (address)",
@@ -2187,32 +2123,6 @@ export const staticsPositionErrorAbi = parseAbi([
   "error ERC721InsufficientApproval(address operator,uint256 tokenId)",
   "error ERC721InvalidApprover(address approver)",
   "error ERC721InvalidOperator(address operator)",
-]);
-
-export const staticsCollateralErrorAbi = parseAbi([
-  "error BasketNotFound(uint256 basketId)",
-  "error BasketNotActive(uint256 basketId,uint8 status)",
-  "error InvalidShares()",
-  "error InvalidReceiver()",
-  "error InsufficientTransferReceived(address token,uint256 required,uint256 received)",
-  "error InsufficientPositionShares(uint256 requested,uint256 available)",
-  "error PositionSharesLocked(uint256 requested,uint256 unlocked)",
-  "error InsufficientLockedShares(uint256 requested,uint256 locked)",
-]);
-
-export const staticsLendingErrorAbi = parseAbi([
-  "error BasketNotFound(uint256 basketId)",
-  "error LoanNotFound(uint256 loanId)",
-  "error InvalidReceiver()",
-  "error InvalidShares()",
-  "error ZeroPrincipal()",
-  "error ActionPaused(uint256 action)",
-  "error InsufficientVaultBalance(address asset,uint256 required,uint256 available)",
-  "error LoanExpired(uint256 loanId,uint40 maturity)",
-  "error LoanNotRecoverable(uint256 loanId,uint256 recoverableAt)",
-  "error MaturityOverflow()",
-  "error InsufficientTransferReceived(address asset,uint256 required,uint256 received)",
-  "error InvalidExtensionInputLength(uint256 provided,uint256 required)",
 ]);
 
 export const staticsRewardsErrorAbi = parseAbi([
@@ -3026,55 +2936,6 @@ export function buildRedeemCall(
   return encodeFunctionData({ abi: staticsAbi, functionName: "redeem", args: [basketId, shares, receiver, minAmountsOut] });
 }
 
-export function buildCreateAndDepositBasketCollateralCall(basketId: bigint, shares: bigint, receiver: Address): Hex {
-  return encodeFunctionData({ abi: staticsAbi, functionName: "createAndDepositBasketCollateral", args: [basketId, shares, receiver] });
-}
-
-export function buildDepositBasketCollateralCall(positionId: bigint, basketId: bigint, shares: bigint): Hex {
-  return encodeFunctionData({ abi: staticsAbi, functionName: "depositBasketCollateral", args: [positionId, basketId, shares] });
-}
-
-export function buildWithdrawBasketCollateralCall(
-  positionId: bigint,
-  basketId: bigint,
-  shares: bigint,
-  receiver: Address,
-): Hex {
-  return encodeFunctionData({ abi: staticsAbi, functionName: "withdrawBasketCollateral", args: [positionId, basketId, shares, receiver] });
-}
-
-export function buildCreateAndMintBasketCollateralCall(
-  basketId: bigint,
-  shares: bigint,
-  receiver: Address,
-  maxAmountsIn: readonly bigint[],
-): Hex {
-  return encodeFunctionData({ abi: staticsAbi, functionName: "createAndMintBasketCollateral", args: [basketId, shares, receiver, maxAmountsIn] });
-}
-
-export function buildMintBasketCollateralCall(
-  positionId: bigint,
-  basketId: bigint,
-  shares: bigint,
-  maxAmountsIn: readonly bigint[],
-): Hex {
-  return encodeFunctionData({ abi: staticsAbi, functionName: "mintBasketCollateral", args: [positionId, basketId, shares, maxAmountsIn] });
-}
-
-export function buildRedeemBasketCollateralCall(
-  positionId: bigint,
-  basketId: bigint,
-  shares: bigint,
-  receiver: Address,
-  minAmountsOut: readonly bigint[],
-): Hex {
-  return encodeFunctionData({
-    abi: staticsAbi,
-    functionName: "redeemBasketCollateral",
-    args: [positionId, basketId, shares, receiver, minAmountsOut],
-  });
-}
-
 export function buildClaimRewardsCall(
   positionId: bigint,
   assets: readonly Address[],
@@ -3085,14 +2946,6 @@ export function buildClaimRewardsCall(
     abi: staticsAbi,
     functionName: "claimRewards",
     args: [positionId, assets, receiver, minAmountsOut],
-  });
-}
-
-export function buildClaimBasketRewardsCall(positionId: bigint, basketId: bigint, receiver: Address): Hex {
-  return encodeFunctionData({
-    abi: staticsAbi,
-    functionName: "claimBasketRewards",
-    args: [positionId, basketId, receiver],
   });
 }
 
@@ -3270,22 +3123,6 @@ export function buildDistributePartnerRevenueCall(recipient: Address, asset: Add
     functionName: "distributePartnerRevenue",
     args: [recipient, asset],
   });
-}
-
-export function buildBorrowCall(positionId: bigint, basketId: bigint, sharesIn: bigint, receiver: Address): Hex {
-  return encodeFunctionData({ abi: staticsAbi, functionName: "borrow", args: [positionId, basketId, sharesIn, receiver] });
-}
-
-export function buildRepayCall(loanId: bigint): Hex {
-  return encodeFunctionData({ abi: staticsAbi, functionName: "repay", args: [loanId] });
-}
-
-export function buildExtendCall(loanId: bigint, grossAmountsIn: readonly bigint[]): Hex {
-  return encodeFunctionData({ abi: staticsAbi, functionName: "extend", args: [loanId, grossAmountsIn] });
-}
-
-export function buildRecoverCall(loanId: bigint): Hex {
-  return encodeFunctionData({ abi: staticsAbi, functionName: "recover", args: [loanId] });
 }
 
 export function buildFlashLoanCall(basketId: bigint, shares: bigint, receiver: Address, data: Hex): Hex {
@@ -4298,20 +4135,6 @@ export function buildUnwindBasketLiquidityCall(basketId: bigint, asset: Address)
   });
 }
 
-export function buildBorrowAndProvideLiquidityCall(
-  positionId: bigint,
-  basketId: bigint,
-  sharesIn: bigint,
-  pools: readonly LiquidityParams[],
-  lpRecipient: Address,
-): Hex {
-  return encodeFunctionData({
-    abi: staticsAbi,
-    functionName: "borrowAndProvideLiquidity",
-    args: [positionId, basketId, sharesIn, pools, lpRecipient],
-  });
-}
-
 export function buildDollarCoreRecombineCall(
   seriesId: bigint,
   staticsDollarAmount: bigint,
@@ -4701,7 +4524,7 @@ export function decodeNonSwapStakerShareBpsResult(data: Hex): number {
   return decodeFunctionResult({ abi: staticsAbi, functionName: "nonSwapStakerShareBps", data });
 }
 
-/** Set the share of subsequent mint and redemption fees paid to eligible basket stakers. */
+/** Set the share of subsequent mint and redemption fees paid to eligible wallet holders. */
 export function buildSetBasketMintRedemptionStakerShareBpsCall(basketId: bigint, shareBps: number): Hex {
   if (!Number.isInteger(shareBps) || shareBps < 0 || shareBps > Number(BPS)) {
     throw new Error("Basket mint and redemption staker share must be an integer from 0 to 10000 basis points.");
@@ -4741,6 +4564,19 @@ export function buildBasketCreationConfigurationHashCall(terms: BasketLaunchTerm
     abi: staticsAbi,
     functionName: "basketCreationConfigurationHash",
     args: [terms.params, validatedBasketLaunchPools(terms.pools), terms.maxAmountsIn, terms.deadline],
+  });
+}
+
+/** Read the chain-bound launch commitment before preparing a BasketToken. */
+export function readBasketCreationConfigurationHash(
+  client: PublicClient, diamond: Address, terms: BasketLaunchTerms, blockNumber?: bigint,
+) {
+  return client.readContract({
+    address: diamond,
+    abi: staticsAbi,
+    functionName: "basketCreationConfigurationHash",
+    args: [terms.params, validatedBasketLaunchPools(terms.pools), terms.maxAmountsIn, terms.deadline],
+    blockNumber,
   });
 }
 
