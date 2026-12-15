@@ -1,5 +1,5 @@
 import {
-  encodeAbiParameters, encodeFunctionData, parseAbi, parseAbiParameters,
+  encodeAbiParameters, encodeFunctionData, erc20Abi, keccak256, parseAbi, parseAbiParameters, zeroAddress,
   type Address, type Hex, type PublicClient,
 } from "viem";
 import type { V4PoolKey } from "./index.js";
@@ -51,14 +51,29 @@ export const staticsBasketConversionZapAbi = parseAbi([
   `function sell(bytes32 poolId,uint256 shares,address receiver,${request} r) returns (uint256)`,
 ]);
 export const staticsBasketConversionHookAbi = parseAbi([
-  `function setPreset(bytes32 poolId,bool buying,${route}[] paths)`,
-  `function preset(bytes32 poolId,bool buying) view returns (${route}[])`,
+  "struct ConversionPoolKey { address currency0; address currency1; uint24 fee; int24 tickSpacing; address hooks; }",
+  "struct ConversionRoute { address[] currencies; ConversionPoolKey[] pools; bytes[] hookData; }",
+  "function setPreset(bytes32 poolId,bool buying,ConversionRoute[] paths)",
+  "function preset(bytes32 poolId,bool buying) view returns (ConversionRoute[] paths)",
   "event BasketConversionPresetSet(bytes32 indexed poolId,bool indexed buying,bytes32 routesHash)",
 ]);
 export const staticsBasketConversionRouterAbi = parseAbi([
   `function execute(bytes32 poolId,${step}[] steps,uint256 prefund,${bounds} bounds) returns (int256 quoteDelta)`,
 ]);
 const requestParameters = parseAbiParameters(`${request} r`);
+const poolKeyParameters = parseAbiParameters(key);
+const maxSwapAmount = (1n << 127n) - 1n;
+const minSqrtPriceLimit = 4295128740n;
+const maxSqrtPriceLimit = 1461446703485210103287273052203988822378723970341n;
+const shareScale = 10n ** 18n;
+
+function same(left: Address, right: Address): boolean {
+  return left.toLowerCase() === right.toLowerCase();
+}
+
+function validateShareAmount(shares: bigint): void {
+  if (shares <= 0n || shares > maxSwapAmount) throw new Error("invalid shares");
+}
 
 function uint(value: bigint, label: string): void {
   if (value < 0n || value >= 1n << 256n) throw new Error(`invalid ${label}`);
@@ -71,7 +86,11 @@ export function validateBasketConversionRequest(r: BasketConversionRequest): voi
   if (r.routeLimits.length < 1 || r.routeLimits.length > 16) throw new Error("invalid constituent count");
   r.routeLimits.forEach(v => uint(v, "route bound"));
   if (r.preset ? r.routes.length !== 0 : r.routes.length !== r.routeLimits.length) throw new Error("route count mismatch");
-  for (const path of r.routes) {
+  validateRouteShapes(r.routes);
+}
+
+function validateRouteShapes(routes: readonly BasketConversionRoute[]): void {
+  for (const path of routes) {
     if (path.pools.length > 4 || path.currencies.length !== path.pools.length + 1 || path.hookData.length !== path.pools.length)
       throw new Error("invalid route shape");
     const currencies = path.currencies.map(a => a.toLowerCase());
@@ -93,7 +112,7 @@ export function encodeBasketConversionRequest(r: BasketConversionRequest): Hex {
 
 function validateZap(shares: bigint, r: BasketConversionRequest): void {
   validateBasketConversionRequest(r);
-  if (shares <= 0n || shares > (1n << 127n) - 1n) throw new Error("invalid shares");
+  validateShareAmount(shares);
 }
 
 export function buildBasketConversionZapCall(mode: "buy" | "sell", poolId: Hex, shares: bigint, receiver: Address, r: BasketConversionRequest): Hex {
@@ -157,11 +176,15 @@ const basketQuoteAbi = parseAbi([
   "function quoteMint(uint256 basketId,uint256 shares) view returns (uint256[])",
   "function quoteRedeem(uint256 basketId,uint256 shares) view returns (uint256[])",
   "function protocolPoolSwapsBlocked(bytes32 poolId) view returns (bool)",
+  "function isBasketToken(address token) view returns (bool)",
 ]);
 const singleQuoteParams = `(${key} poolKey,bool zeroForOne,uint128 exactAmount,bytes hookData)`;
+const pathQuoteParams = "(address exactCurrency,(address intermediateCurrency,uint24 fee,int24 tickSpacing,address hooks,bytes hookData)[] path,uint128 exactAmount)";
 const conversionQuoterAbi = parseAbi([
   `function quoteExactInputSingle(${singleQuoteParams} params) returns (uint256 amount,uint256 gasEstimate)`,
   `function quoteExactOutputSingle(${singleQuoteParams} params) returns (uint256 amount,uint256 gasEstimate)`,
+  `function quoteExactInput(${pathQuoteParams} params) returns (uint256 amount,uint256 gasEstimate)`,
+  `function quoteExactOutput(${pathQuoteParams} params) returns (uint256 amount,uint256 gasEstimate)`,
 ]);
 
 export type ReviewedBasketConversionMarket = Readonly<{
@@ -175,45 +198,132 @@ export type ReviewedBasketConversionMarket = Readonly<{
   pools: readonly (V4PoolKey | null)[];
 }>;
 
+type ConversionMarketIdentity = {
+  chainId: number;
+  poolId: Hex;
+  quote: Address;
+  basketId?: bigint;
+};
+type ConversionMode = "buy" | "sell";
+
+async function loadConversionMarket(client: PublicClient, diamond: Address, identity: ConversionMarketIdentity) {
+  const { chainId, poolId, quote, basketId } = identity;
+  if (await client.getChainId() !== chainId) throw new Error("wrong conversion chain");
+  const block = await client.getBlock({ blockTag: "latest" });
+  const blockNumber = block.number;
+  const [market, configuration, blocked] = await Promise.all([
+    client.readContract({ address: diamond, abi: staticsBasketConversionAbi,
+      functionName: "basketConversionMarket", args: [poolId], blockNumber }),
+    client.readContract({ address: diamond, abi: staticsBasketConversionAbi,
+      functionName: "basketConversionConfiguration", blockNumber }),
+    client.readContract({ address: diamond, abi: basketQuoteAbi,
+      functionName: "protocolPoolSwapsBlocked", args: [poolId], blockNumber }),
+  ]);
+  if (!market.active || blocked || (basketId !== undefined && basketId !== market.basketId) ||
+      !same(market.quote, quote) || !same(market.key.hooks, configuration.hook)) {
+    throw new Error("conversion market unavailable");
+  }
+  const basket = await client.readContract({ address: diamond, abi: basketQuoteAbi,
+    functionName: "basket", args: [market.basketId], blockNumber });
+  if (basket.status !== 0 || !same(basket.token, market.basketToken)) throw new Error("conversion market unavailable");
+  return { blockNumber, timestamp: block.timestamp, market, configuration, basket };
+}
+
+async function requireZapDistributor(
+  client: PublicClient, diamond: Address, basketId: bigint, zap: Address, blockNumber: bigint,
+) {
+  if (!await client.readContract({ address: diamond, abi: staticsBasketDistributorAbi,
+    functionName: "isBasketDistributor", args: [basketId, zap], blockNumber })) {
+    throw new Error("conversion sell unavailable");
+  }
+}
+
+function readConstituentAmounts(
+  client: PublicClient, diamond: Address, basketId: bigint, mode: ConversionMode, shares: bigint, blockNumber: bigint,
+) {
+  return client.readContract({ address: diamond, abi: basketQuoteAbi,
+    functionName: mode === "buy" ? "quoteMint" : "quoteRedeem", args: [basketId, shares], blockNumber });
+}
+
+function validateSlippage(slippageBps: bigint) {
+  if (slippageBps < 0n || slippageBps > 500n) throw new Error("invalid slippage");
+}
+
+async function quoteConversionLegs(
+  client: PublicClient,
+  quoter: Address,
+  mode: ConversionMode,
+  routes: readonly BasketConversionRoute[],
+  amounts: readonly bigint[],
+  blockNumber: bigint,
+) {
+  if (amounts.length !== routes.length) throw new Error("incomplete constituent amounts");
+  const buying = mode === "buy";
+  return Promise.all(routes.map(async ({ pools, currencies, hookData }, index) => {
+    const exactAmount = amounts[index];
+    if (pools.length === 0 || exactAmount === 0n) return exactAmount;
+    if (exactAmount > maxSwapAmount) throw new Error("constituent amount exceeds the swap limit");
+
+    const exactCurrency = currencies[pools.length];
+    const result = pools.length === 1
+      ? await client.simulateContract({
+        address: quoter, abi: conversionQuoterAbi,
+        functionName: buying ? "quoteExactOutputSingle" : "quoteExactInputSingle",
+        args: [{ poolKey: pools[0], zeroForOne: same(pools[0].currency0, buying ? currencies[0] : exactCurrency),
+          exactAmount, hookData: hookData[0] }],
+        blockNumber,
+      })
+      : await client.simulateContract({
+        address: quoter, abi: conversionQuoterAbi,
+        functionName: buying ? "quoteExactOutput" : "quoteExactInput",
+        args: [{ exactCurrency, exactAmount, path: (buying ? pools : [...pools].reverse()).map((pool, hop) => {
+          const routeIndex = buying ? hop : pools.length - 1 - hop;
+          return { intermediateCurrency: currencies[routeIndex], fee: pool.fee, tickSpacing: pool.tickSpacing,
+            hooks: pool.hooks, hookData: hookData[routeIndex] };
+        }) }],
+        blockNumber,
+      });
+    const [quoteAmount] = result.result;
+    if (quoteAmount === 0n) throw new Error("constituent route returned no quote");
+    if (quoteAmount > maxSwapAmount) throw new Error("constituent quote exceeds the swap limit");
+    return quoteAmount;
+  }));
+}
+
+function buildQuotedRequest(
+  routes: readonly BasketConversionRoute[],
+  legs: readonly bigint[],
+  mode: ConversionMode,
+  slippageBps: bigint,
+  timestamp: bigint,
+) {
+  const total = legs.reduce((acc, amount) => acc + amount, 0n);
+  if (total > maxSwapAmount) throw new Error("aggregate quote exceeds the swap limit");
+  const bound = (value: bigint) => mode === "buy"
+    ? (value * (10_000n + slippageBps) + 9_999n) / 10_000n
+    : value * (10_000n - slippageBps) / 10_000n;
+  const request: BasketConversionRequest = {
+    deadline: timestamp + 120n, limit: bound(total), routeLimits: legs.map(bound), preset: false, routes,
+  };
+  if (request.limit === 0n) throw new Error("conversion quote too small");
+  return { total, request };
+}
+
 export async function quoteReviewedBasketConversion(
   client: PublicClient,
   diamond: Address,
   quoter: Address,
   reviewed: ReviewedBasketConversionMarket,
-  mode: "buy" | "sell",
+  mode: ConversionMode,
   shares: bigint,
   slippageBps: bigint,
 ) {
-  if (shares <= 0n || shares >= 1n << 127n) throw new Error("invalid shares");
-  if (slippageBps < 0n || slippageBps > 500n) throw new Error("invalid slippage");
-  if (await client.getChainId() !== reviewed.chainId) throw new Error("wrong conversion chain");
-  const block = await client.getBlock({ blockTag: "latest" });
-  const blockNumber = block.number;
-  const [basketMarket, configuration, blocked, amounts, basket] = await Promise.all([
-    client.readContract({ address: diamond, abi: staticsBasketConversionAbi,
-      functionName: "basketConversionMarket", args: [reviewed.poolId], blockNumber }),
-    client.readContract({ address: diamond, abi: staticsBasketConversionAbi,
-      functionName: "basketConversionConfiguration", blockNumber }),
-    client.readContract({ address: diamond, abi: basketQuoteAbi,
-      functionName: "protocolPoolSwapsBlocked", args: [reviewed.poolId], blockNumber }),
-    client.readContract({ address: diamond, abi: basketQuoteAbi,
-      functionName: mode === "buy" ? "quoteMint" : "quoteRedeem",
-      args: [reviewed.basketId, shares], blockNumber }),
-    client.readContract({ address: diamond, abi: basketQuoteAbi, functionName: "basket",
-      args: [reviewed.basketId], blockNumber }),
-  ]);
-  const same = (left: Address, right: Address) => left.toLowerCase() === right.toLowerCase();
-  if (!basketMarket.active || blocked || basketMarket.basketId !== reviewed.basketId ||
-      basket.status !== 0 || !same(basket.token, basketMarket.basketToken) ||
-      !same(basketMarket.quote, reviewed.quote) || !same(basketMarket.key.hooks, configuration.hook)) {
-    throw new Error("conversion market unavailable");
-  }
-  if (mode === "sell" && !await client.readContract({
-    address: diamond, abi: staticsBasketDistributorAbi, functionName: "isBasketDistributor",
-    args: [reviewed.basketId, configuration.zap], blockNumber,
-  })) throw new Error("conversion sell unavailable");
-  if (amounts.length !== reviewed.assets.length || amounts.length !== reviewed.pools.length ||
-      amounts.length === 0 || amounts.length > 16 || basket.assets.length !== reviewed.assets.length ||
+  validateShareAmount(shares);
+  validateSlippage(slippageBps);
+  const { blockNumber, timestamp, market, configuration, basket } = await loadConversionMarket(client, diamond, reviewed);
+  if (mode === "sell") await requireZapDistributor(client, diamond, market.basketId, configuration.zap, blockNumber);
+  if (basket.assets.length === 0 || basket.assets.length > 16 ||
+      basket.assets.length !== reviewed.assets.length || basket.assets.length !== reviewed.pools.length ||
       basket.assets.some((asset, index) => !same(asset, reviewed.assets[index]))) throw new Error("incomplete constituent routes");
   const routes = reviewed.assets.map((asset, index): BasketConversionRoute => {
     const pool = reviewed.pools[index];
@@ -228,29 +338,158 @@ export async function quoteReviewedBasketConversion(
     }
     return { currencies: [reviewed.quote, asset], pools: [pool], hookData: ["0x"] };
   });
-  const legs = await Promise.all(routes.map(async (route, index) => {
-    const poolKey = route.pools[0];
-    const exactAmount = amounts[index];
-    if (!poolKey || exactAmount === 0n) return exactAmount;
-    if (exactAmount >= 1n << 127n) throw new Error("constituent amount exceeds the swap limit");
-    const input = mode === "buy" ? reviewed.quote : reviewed.assets[index];
-    const { result: [amount] } = await client.simulateContract({
-      address: quoter, abi: conversionQuoterAbi,
-      functionName: mode === "buy" ? "quoteExactOutputSingle" : "quoteExactInputSingle",
-      args: [{ poolKey, zeroForOne: same(poolKey.currency0, input), exactAmount, hookData: "0x" }],
-      blockNumber,
-    });
-    if (amount === 0n) throw new Error("constituent route returned no quote");
-    return amount;
-  }));
-  const total = legs.reduce((acc, amount) => acc + amount, 0n);
-  const bound = (value: bigint) => mode === "buy"
-    ? (value * (10_000n + slippageBps) + 9_999n) / 10_000n
-    : value * (10_000n - slippageBps) / 10_000n;
-  const request: BasketConversionRequest = {
-    deadline: block.timestamp + 120n, limit: bound(total), routeLimits: legs.map(bound), preset: false, routes,
+  validateRouteShapes(routes);
+  const amounts = await readConstituentAmounts(client, diamond, market.basketId, mode, shares, blockNumber);
+  const legs = await quoteConversionLegs(client, quoter, mode, routes, amounts, blockNumber);
+  const quoted = buildQuotedRequest(routes, legs, mode, slippageBps, timestamp);
+  return { blockNumber, ...quoted, zap: configuration.zap, basketToken: market.basketToken };
+}
+
+export const staticsBasketWalletBalanceAbi = parseAbi([
+  "function lockedBalanceOf(address wallet) view returns (uint256)",
+  "function spendableBalanceOf(address wallet) view returns (uint256)",
+]);
+
+export type BasketConversionQuoteOptions = Readonly<ConversionMarketIdentity & {
+  diamond: Address;
+  quoter: Address;
+  payer: Address;
+  mode: ConversionMode;
+  shares: bigint;
+  slippageBps: bigint;
+  execution: { kind: "zap"; receiver?: Address } | { kind: "router" };
+  /** Supply ordered quote-to-constituent routes, or omit to read the onchain preset. */
+  routes?: readonly BasketConversionRoute[];
+}>;
+
+export class InsufficientBasketConversionSharesError extends Error {
+  constructor(
+    readonly requested: bigint,
+    readonly spendable: bigint,
+    readonly locked: bigint,
+  ) {
+    super("insufficient spendable basket shares");
+    this.name = "InsufficientBasketConversionSharesError";
+  }
+}
+
+function backing(bundleAmount: bigint, supply: bigint): bigint {
+  return (bundleAmount * supply + shareScale - 1n) / shareScale;
+}
+
+function buildWalletRouterCall(
+  poolId: Hex, pool: V4PoolKey, quote: Address, mode: ConversionMode, shares: bigint, request: BasketConversionRequest,
+): Hex {
+  const buying = mode === "buy";
+  const zeroForOne = same(pool.currency0, quote) === buying;
+  const step: BasketConversionStep = {
+    key: pool,
+    params: {
+      zeroForOne, amountSpecified: buying ? shares : -shares,
+      sqrtPriceLimitX96: zeroForOne ? minSqrtPriceLimit : maxSqrtPriceLimit,
+    },
+    data: encodeBasketConversionRequest(request),
   };
-  if (request.limit === 0n) throw new Error("conversion quote too small");
-  validateBasketConversionRequest(request);
-  return { blockNumber, total, request, zap: configuration.zap, basketToken: basketMarket.basketToken };
+  return buildBasketConversionRouterCall(poolId, [step], buying ? 0n : shares, {
+    maxQuoteIn: buying ? request.limit : 0n,
+    minQuoteOut: buying ? 0n : request.limit,
+    minBasketOut: buying ? shares : 0n,
+    deadline: request.deadline,
+  });
+}
+
+/** Quote against a trusted deployment. Re-simulate the prepared call from the payer after any approval. */
+export async function quoteBasketConversion(client: PublicClient, options: BasketConversionQuoteOptions) {
+  const { diamond, quoter, payer, poolId, chainId, mode, shares, slippageBps, execution } = options;
+  const buying = mode === "buy";
+  validateShareAmount(shares);
+  validateSlippage(slippageBps);
+  const { blockNumber, timestamp, market, configuration, basket } = await loadConversionMarket(client, diamond, options);
+  const { quote, basketToken, basketId } = market;
+  const [currency0, currency1] = [quote.toLowerCase(), basketToken.toLowerCase()].sort();
+  if (currency0 === currency1 || currency0 === zeroAddress ||
+      market.key.currency0.toLowerCase() !== currency0 || market.key.currency1.toLowerCase() !== currency1 ||
+      keccak256(encodeAbiParameters(poolKeyParameters, [market.key])) !== poolId.toLowerCase()) {
+    throw new Error("conversion market identity mismatch");
+  }
+  const viaZap = execution.kind === "zap";
+  const to = viaZap ? configuration.zap : configuration.router;
+  const receiver = viaZap ? execution.receiver ?? payer : payer;
+  if (same(to, zeroAddress) || same(payer, zeroAddress) || same(receiver, zeroAddress) ||
+      (viaZap && (same(receiver, to) || same(receiver, configuration.poolManager)))) {
+    throw new Error("invalid conversion destination");
+  }
+  if (!buying && viaZap) await requireZapDistributor(client, diamond, basketId, to, blockNumber);
+  const walletShares = buying ? undefined : await readWalletShares(client, basketToken, payer, blockNumber);
+  if (walletShares && walletShares.spendable < shares) {
+    throw new InsufficientBasketConversionSharesError(shares, walletShares.spendable, walletShares.locked);
+  }
+
+  const routes = options.routes ?? await client.readContract({
+    address: configuration.hook, abi: staticsBasketConversionHookAbi, functionName: "preset",
+    args: [poolId, buying], blockNumber,
+  });
+  if (routes.length !== basket.assets.length || routes.length === 0 || routes.length > 16 ||
+      routes.some(({ currencies, pools }, index) =>
+        currencies.length === 0 || !same(currencies[0], quote) ||
+        !same(currencies[currencies.length - 1], basket.assets[index]) ||
+        pools.some((pool) => same(pool.hooks, configuration.hook)))) {
+    throw new Error("invalid constituent routes");
+  }
+  validateRouteShapes(routes);
+
+  const token = buying ? quote : basketToken;
+  const spender = buying || viaZap ? to : diamond;
+  const currencies = new Set(routes.flatMap((path) => path.currencies.map((currency) => currency.toLowerCase() as Address)));
+  const [amounts, supply, allowance, basketCurrencies] = await Promise.all([
+    readConstituentAmounts(client, diamond, basketId, mode, shares, blockNumber),
+    client.readContract({ address: basketToken, abi: erc20Abi, functionName: "totalSupply", blockNumber }),
+    client.readContract({ address: token, abi: erc20Abi, functionName: "allowance", args: [payer, spender], blockNumber }),
+    Promise.all([...currencies].map((currency) => client.readContract({ address: diamond, abi: basketQuoteAbi,
+      functionName: "isBasketToken", args: [currency], blockNumber }))),
+  ]);
+  if (basketCurrencies.some(Boolean)) throw new Error("basket tokens are unsupported in constituent routes");
+  const quoteLegs = await quoteConversionLegs(client, quoter, mode, routes, amounts, blockNumber);
+  const { total, request } = buildQuotedRequest(routes, quoteLegs, mode, slippageBps, timestamp);
+  const requiredAllowance = buying ? request.limit : shares;
+  const transaction = { to, data: viaZap
+    ? buildBasketConversionZapCall(mode, poolId, shares, receiver, request)
+    : buildWalletRouterCall(poolId, market.key, quote, mode, shares, request) };
+
+  return {
+    chainId, blockNumber, poolId, basketId, basketToken, quoteToken: quote, payer, receiver, mode, shares,
+    quoteAmount: total, request, walletShares, transaction,
+    approval: {
+      token, spender, allowance, requiredAllowance,
+      transaction: allowance < requiredAllowance ? { to: token, data: encodeFunctionData({ abi: erc20Abi,
+        functionName: "approve", args: [spender, requiredAllowance] }) } : undefined,
+    },
+    constituents: basket.assets.map((asset, index) => {
+      const bundle = basket.bundleAmounts[index];
+      const currentBacking = backing(bundle, supply);
+      const baseAmount = buying ? backing(bundle, supply + shares) - currentBacking
+        : currentBacking - backing(bundle, supply - shares);
+      const amount = amounts[index];
+      return { asset, baseAmount, amount, feeAmount: buying ? amount - baseAmount : baseAmount - amount,
+        quoteAmount: quoteLegs[index], quoteLimit: request.routeLimits[index], route: routes[index] };
+    }),
+  };
+}
+
+async function readWalletShares(client: PublicClient, token: Address, payer: Address, blockNumber: bigint) {
+  const [locked, spendable] = await Promise.all([
+    client.readContract({ address: token, abi: staticsBasketWalletBalanceAbi,
+      functionName: "lockedBalanceOf", args: [payer], blockNumber }),
+    client.readContract({ address: token, abi: staticsBasketWalletBalanceAbi,
+      functionName: "spendableBalanceOf", args: [payer], blockNumber }),
+  ]);
+  return { locked, spendable };
+}
+
+export type BasketConversionQuote = Awaited<ReturnType<typeof quoteBasketConversion>>;
+
+/** Check the exact calldata with current balances, fees, restrictions and route liquidity. */
+export async function simulateBasketConversionQuote(client: PublicClient, quote: BasketConversionQuote) {
+  if (await client.getChainId() !== quote.chainId) throw new Error("wrong conversion chain");
+  return client.call({ account: quote.payer, ...quote.transaction });
 }

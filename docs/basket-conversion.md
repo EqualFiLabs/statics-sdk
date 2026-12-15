@@ -6,31 +6,45 @@ PoolId with `readBasketConversionMarket`. Read the Diamond's configuration befor
 constructing calls. A conversion market has no LP, gauge or POL; the ordinary
 basket markets retain those features.
 
-Use `quoteMint(snapshot, shares)` or `quoteRedeem(snapshot, shares)` for the existing
-principal and fee amounts per constituent. These helpers apply the basket's actual
-fee tiers and current supply. Quote each supplied V4 route separately with its
-actual PoolKeys and hook data; the total route input (buy) or output (sell) is the
-conversion quote amount. Do not add another conversion trading fee or assume a
-fixed reward/treasury allocation. Gas is an additional wallet cost.
+Use `quoteBasketConversion` for a wallet buy or sell. Pass the trusted chain ID,
+Diamond, v4 quoter and USDG address, along with the market PoolId, payer, exact
+shares and slippage in basis points. Select `execution: { kind: "zap" }` for direct
+execution or `execution: { kind: "router" }` for typed-router execution. A zap can
+also take a receiver. The router always pays the payer.
 
-Paths always run quote→constituent. Buys traverse them backward with exact output;
-sells traverse them backward with exact input. Each constituent accepts at most
-four hops; a quote constituent uses a one-currency, zero-hop route. Each hop carries
-its own hook data. Basket tokens, native currency, cycles and conversion hooks
-cannot appear inside these routes. Use WETH when native exposure is required.
+Pass one caller-supplied route per constituent in Diamond order, or omit
+`routes` to quote the onchain preset for that direction. The SDK includes the
+paths it priced in the returned transaction. Each path is specified
+quote-to-constituent and can contain up to four v4 hops. USDG itself uses a
+one-currency, zero-hop path. Each hop includes the PoolKey and hook data.
+BasketTokens, native currency, cycles and conversion hooks cannot appear inside
+these routes. Use WETH when native exposure is required.
 
-Encode requests with `encodeBasketConversionRequest`. Set fresh per-route limits,
-an aggregate quote limit and deadline. Preset requests omit routes and still carry
-fresh bounds. `buildBasketConversionZapCall` produces buy/sell calldata for explicit
-PoolId, shares and receiver. Buying means exact basket output; selling means exact
-basket input. Exact quote-input buying is unsupported.
+The quote pins reads to one block and returns the exact shares, estimated USDG
+amount, per-constituent amounts and in-kind fees, per-route and aggregate bounds,
+and deadline. The backing amounts reflect aggregate supply rounding, and a
+redemption fee cannot exceed the backing released for that constituent. The USDG
+estimate includes the underlying swaps. Gas is an additional wallet cost.
 
-Zap buys need quote-token allowance to the zap. Wallet zap sells need basket-token
-allowance to the zap and explicit zap approval in the Diamond's distributor
-registry. Router wallet sells use basket allowance to the Diamond and explicit
-prefunding; quote inputs use allowance to the router. Ordinary allowances always
-apply. Router outputs return to its caller. Net-profit cycles may use zero wallet
-input and zero quote allowance, with a positive `minQuoteOut`.
+A sell checks the wallet's spendable shares. If it exceeds that balance,
+`InsufficientBasketConversionSharesError` reports the requested, spendable and
+locked shares before the SDK prepares transaction calldata. Approve only the
+returned allowance. Zap buys use USDG allowance to the zap. Zap sells use
+BasketToken allowance to the zap and require basket-scoped distributor
+authorization. Router buys use USDG allowance to the router. Router sells use
+BasketToken allowance to the Diamond for the exact shares prefunded.
+
+After any approval confirms, use `simulateBasketConversionQuote` from the real
+payer immediately before sending `quote.transaction`. Leg quotes are estimates
+because legs can share liquidity and state can change between quote and
+execution. The simulation checks the full prepared call with current liquidity,
+allowance, spendable shares and execution bounds. Request a new quote after
+expiry or a change in execution terms.
+
+Encode custom requests with `encodeBasketConversionRequest` and
+`buildBasketConversionZapCall` to submit caller routes and bounds directly.
+Preset requests omit routes and still carry fresh bounds. Buying means exact
+basket output. Selling means exact basket input.
 
 `buildBasketConversionRouterCall` accepts one conversion PoolId and one to four
 same-pair typed steps, including conversion. A mint→AMM sale or AMM purchase→redeem

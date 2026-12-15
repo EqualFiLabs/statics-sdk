@@ -1,8 +1,12 @@
 import { describe, expect, it, vi } from "vitest";
-import { decodeFunctionData, type Address, type Hex, type PublicClient } from "viem";
+import { decodeFunctionData, erc20Abi, type Address, type Hex, type PublicClient } from "viem";
 import { buildBasketConversionZapCall, encodeBasketConversionRequest, buildBasketConversionRouterCall,
   simulateBasketConversionZap, simulateBasketConversionRouter, staticsBasketConversionZapAbi,
-  quoteReviewedBasketConversion, staticsBasketDistributorAbi, staticsBasketConversionRouterAbi, type BasketConversionRequest } from "../src/basket-conversion.js";
+  quoteReviewedBasketConversion, quoteBasketConversion, simulateBasketConversionQuote, staticsBasketDistributorAbi,
+  InsufficientBasketConversionSharesError,
+  staticsBasketConversionRouterAbi, type BasketConversionQuoteOptions, type BasketConversionRequest } from "../src/basket-conversion.js";
+
+import { v4PoolId } from "../src/index.js";
 
 const a = "0x0000000000000000000000000000000000000011" as Address;
 const b = "0x0000000000000000000000000000000000000022" as Address;
@@ -188,5 +192,174 @@ describe("reviewed conversion quotes", () => {
     await expect(simulateBasketConversionZap(client, zap, a, "buy", poolId, 1n, a, base))
       .rejects.toBe(failure);
     expect(simulateContract).toHaveBeenCalledWith(expect.objectContaining({ address: zap, account: a }));
+  });
+});
+
+const diamond = "0x0000000000000000000000000000000000000055" as Address;
+const router = "0x0000000000000000000000000000000000000066" as Address;
+const payer = "0x0000000000000000000000000000000000000077" as Address;
+const receiver = "0x0000000000000000000000000000000000000088" as Address;
+const basketToken = "0x0000000000000000000000000000000000000099" as Address;
+const poolManager = "0x00000000000000000000000000000000000000aa" as Address;
+const quoter = "0x00000000000000000000000000000000000000bb" as Address;
+const conversionKey = { currency0: a, currency1: basketToken, fee: 0, tickSpacing: 1, hooks: conversionHook };
+const walletPoolId = v4PoolId(conversionKey);
+const currencies = [a, payer, receiver, diamond, b];
+const hookData = ["0x11", "0x22", "0x33", "0x44"] as const;
+const routes = [{ currencies: [a], pools: [], hookData: [] }, {
+  currencies,
+  pools: currencies.slice(1).map((currency, index) => {
+    const [currency0, currency1] = [currency, currencies[index]].sort();
+    return { ...base.routes[0].pools[0], currency0, currency1, fee: index + 10 };
+  }),
+  hookData,
+}];
+const share = 10n ** 18n;
+const options = {
+  diamond, quoter, chainId: reviewed.chainId, poolId: walletPoolId, quote: a, payer, shares: share, slippageBps: 100n,
+  mode: "buy", execution: { kind: "zap", receiver }, routes,
+} satisfies BasketConversionQuoteOptions;
+
+function walletFixture(overrides: Record<string, unknown> = {}) {
+  const fixture = quoteFixture({
+    basketConversionMarket: { ...market, basketToken, key: conversionKey },
+    basketConversionConfiguration: { hook: conversionHook, zap, router, poolManager },
+    basket: { assets: [a, b], token: basketToken, status: 0, bundleAmounts: [100n, 20n] },
+    quoteMint: [110n, 21n],
+    quoteRedeem: [90n, 15n],
+    totalSupply: 2n * share,
+    allowance: 0n,
+    lockedBalanceOf: share,
+    spendableBalanceOf: share,
+    isBasketToken: false,
+    preset: routes,
+    ...overrides,
+  });
+  const call = vi.fn().mockResolvedValue({ data: "0x01" });
+  return { ...fixture, client: { ...fixture.client, call } as unknown as PublicClient, call };
+}
+
+describe("wallet basket conversion", () => {
+  it("builds a bounded zap buy with an exact quote approval and in-kind fees", async () => {
+    const { client, readContract, simulateContract, call } = walletFixture();
+    const quote = await quoteBasketConversion(client, options);
+    expect(quote.quoteAmount).toBe(310n);
+    expect(quote.constituents).toMatchObject([
+      { asset: a, baseAmount: 100n, amount: 110n, feeAmount: 10n, quoteAmount: 110n, quoteLimit: 112n },
+      { asset: b, baseAmount: 20n, amount: 21n, feeAmount: 1n, quoteAmount: 200n, quoteLimit: 202n },
+    ]);
+    expect(quote.walletShares).toBeUndefined();
+    expect(quote.transaction.to).toBe(zap);
+    expect(decodeFunctionData({ abi: staticsBasketConversionZapAbi, data: quote.transaction.data })).toEqual({
+      functionName: "buy",
+      args: [walletPoolId, share, receiver, quote.request],
+    });
+    expect(quote.approval).toMatchObject({ token: a, spender: zap, requiredAllowance: 314n, transaction: { to: a } });
+    expect(decodeFunctionData({ abi: erc20Abi, data: quote.approval.transaction!.data })).toEqual({
+      functionName: "approve", args: [zap, 314n],
+    });
+    expect(simulateContract).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      functionName: "quoteExactOutput", blockNumber: pinnedBlock.number,
+      args: [{ exactCurrency: b, exactAmount: 21n, path: currencies.slice(0, -1).map((intermediateCurrency, index) =>
+        expect.objectContaining({ intermediateCurrency, fee: index + 10, hookData: hookData[index] })) }],
+    }));
+    expect(readContract.mock.calls.every(([call]) => call.blockNumber === pinnedBlock.number)).toBe(true);
+    expect(readContract.mock.calls.some(([call]) => call.functionName === "preset")).toBe(false);
+    expect(await simulateBasketConversionQuote(client, quote)).toEqual({ data: "0x01" });
+    expect(call).toHaveBeenCalledExactlyOnceWith({ account: payer, ...quote.transaction });
+    await expect(simulateBasketConversionQuote(client, { ...quote, chainId: 46630 }))
+      .rejects.toThrow("wrong conversion chain");
+  });
+
+  it.each(["buy", "sell"] as const)("builds a typed-router %s from the onchain preset", async (mode) => {
+    const { client, readContract, simulateContract } = walletFixture({ isBasketDistributor: false, allowance: 2n * share });
+    const buying = mode === "buy";
+    const quote = await quoteBasketConversion(client, { ...options, mode, routes: undefined, execution: { kind: "router" } });
+    expect(readContract).toHaveBeenCalledWith(expect.objectContaining({
+      address: conversionHook, functionName: "preset", args: [walletPoolId, buying], blockNumber: pinnedBlock.number,
+    }));
+    expect(readContract).not.toHaveBeenCalledWith(expect.objectContaining({ functionName: "isBasketDistributor" }));
+    expect(quote.transaction.to).toBe(router);
+    expect(quote.receiver).toBe(payer);
+    expect(quote.approval).toEqual({
+      token: buying ? a : basketToken, spender: buying ? router : diamond, allowance: 2n * share,
+      requiredAllowance: buying ? quote.request.limit : share, transaction: undefined,
+    });
+    expect(quote.walletShares).toEqual(buying ? undefined : { locked: share, spendable: share });
+    expect(quote.request).toMatchObject({ preset: false, routes, deadline: 130n });
+    expect(decodeFunctionData({ abi: staticsBasketConversionRouterAbi, data: quote.transaction.data })).toMatchObject({
+      functionName: "execute",
+      args: [walletPoolId, [{
+        key: conversionKey,
+        params: { zeroForOne: buying, amountSpecified: buying ? share : -share,
+          sqrtPriceLimitX96: buying ? 4295128740n : 1461446703485210103287273052203988822378723970341n },
+        data: encodeBasketConversionRequest(quote.request),
+      }], buying ? 0n : share, {
+        maxQuoteIn: buying ? 314n : 0n,
+        minQuoteOut: buying ? 0n : 287n,
+        minBasketOut: buying ? share : 0n,
+        deadline: quote.request.deadline,
+      }],
+    });
+    if (!buying) {
+      expect(simulateContract).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+        functionName: "quoteExactInput",
+        args: [{ exactCurrency: b, exactAmount: 15n, path: currencies.slice(0, -1).reverse().map(
+          (intermediateCurrency, index) => expect.objectContaining({
+            intermediateCurrency, fee: 13 - index, hookData: hookData[3 - index],
+          })) }],
+      }));
+    }
+  });
+
+  it("reports locked wallet shares and caps a fully consumed redemption leg fee", async () => {
+    const { client, call, simulateContract } = walletFixture({ quoteRedeem: [90n, 0n] });
+    const quote = await quoteBasketConversion(client, { ...options, mode: "sell" });
+    expect(quote.walletShares).toEqual({ locked: share, spendable: share });
+    expect(quote.constituents[1]).toMatchObject({ baseAmount: 20n, amount: 0n, feeAmount: 20n, quoteAmount: 0n });
+    expect(simulateContract).not.toHaveBeenCalled();
+    expect(quote.approval).toMatchObject({ token: basketToken, spender: zap, requiredAllowance: share });
+    expect(decodeFunctionData({ abi: staticsBasketConversionZapAbi, data: quote.transaction.data }).functionName).toBe("sell");
+    const locked = new Error("insufficient spendable shares");
+    call.mockRejectedValueOnce(locked);
+    await expect(simulateBasketConversionQuote(client, quote)).rejects.toBe(locked);
+  });
+
+  it.each(["zap", "router"] as const)("rejects a locked overdraft for %s before pricing or approval reads", async (kind) => {
+    const { client, readContract, simulateContract } = walletFixture({ spendableBalanceOf: share - 1n });
+    const quote = quoteBasketConversion(client, { ...options, mode: "sell", execution: { kind } });
+    await expect(quote).rejects.toBeInstanceOf(InsufficientBasketConversionSharesError);
+    await expect(quote).rejects.toMatchObject({ requested: share, spendable: share - 1n, locked: share });
+    expect(readContract).not.toHaveBeenCalledWith(expect.objectContaining({ functionName: "allowance" }));
+    expect(simulateContract).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ chainId: 46630 }, "wrong conversion chain"],
+    [{ basketId: 8n }, "conversion market unavailable"],
+    [{ quote: b }, "conversion market unavailable"],
+    [{ poolId }, "conversion market identity mismatch"],
+  ] as const)("rejects mismatched market identifiers before pricing", async (override, error) => {
+    const { client, simulateContract } = walletFixture();
+    await expect(quoteBasketConversion(client, { ...options, ...override })).rejects.toThrow(error);
+    expect(simulateContract).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { preset: [] },
+    { preset: [...routes].reverse() },
+    { preset: [routes[0], { ...routes[1], pools: [{ ...routes[1].pools[0], hooks: conversionHook }] }] },
+    { isBasketToken: true },
+  ])("rejects missing or unsupported preset routes before pricing", async (state) => {
+    const { client, simulateContract } = walletFixture(state);
+    await expect(quoteBasketConversion(client, { ...options, routes: undefined })).rejects.toThrow(/route/);
+    expect(simulateContract).not.toHaveBeenCalled();
+  });
+
+  it("keeps zap distributor authorization scoped to the requested basket", async () => {
+    const { client, simulateContract } = walletFixture({ isBasketDistributor: false });
+    await expect(quoteBasketConversion(client, { ...options, mode: "sell" }))
+      .rejects.toThrow("conversion sell unavailable");
+    expect(simulateContract).not.toHaveBeenCalled();
   });
 });
