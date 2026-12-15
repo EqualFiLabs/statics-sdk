@@ -66,11 +66,10 @@ the WETH remainder to the active distributor. Activation forwards its exact
 STATICS cost to the treasury and never burns STATICS.
 
 `splitSwapFee` mirrors the bilateral swap-fee split across protocol-owned
-liquidity, deposited BasketToken positions, global Statics stakers, the fixed
+liquidity, eligible BasketToken wallets, global Statics stakers, the fixed
 5% pool creator, and treasury. The configurable class shares always total 9,500
 basis points and the creator share is a fixed 500. Treasury receives division
-dust. An unavailable basket-staker allocation redirects to protocol-owned
-liquidity when its effective share is nonzero and to treasury when it is zero.
+dust. An unavailable wallet-holder allocation redirects to treasury.
 An unavailable Statics-staker allocation redirects to treasury. The creator
 share never falls back.
 
@@ -79,12 +78,22 @@ share never falls back.
 `quoteMint` and `quoteRedeem` select the greatest qualifying static fee tier
 and reproduce the aggregate-supply rounding used onchain. Use the Diamond's
 quotes when building transactions against current supply. Mint and redemption
-fees accrue in constituent assets. Governance sets one staker share per basket
+fees accrue in constituent assets. Governance sets one holder share per basket
 with `buildSetBasketMintRedemptionStakerShareBpsCall`. That share defaults to
 100%, with the remainder going to Treasury. Treasury receives the full fee
-when the basket has no eligible stake or the constituent is reward-restricted.
+when the basket has no eligible wallet shares or the constituent cannot be rewarded.
 
-Use `buildBasketCreationConfigurationHashCall` to check the exact launch terms,
+Wallet reward reads and claim builders are available from `@statics-protocol/sdk/basket-wallet`.
+Read `walletEligibility` from the BasketToken's reward ledger for pending shares
+and their exact eligibility time. Use `basketHolderEarned` and claim each reward
+asset independently. Historical credits remain claimable after exit.
+
+Read `spendableBalanceOf` before borrowing, transferring, or redeeming.
+`buildBorrowCall` and `buildBorrowAndProvideLiquidityCall` lock wallet shares.
+Repayment, extension, and recovery use the loan ID. Use the lending and wallet
+token error ABIs to decode borrower authorization and spendability failures.
+
+Use `readBasketCreationConfigurationHash` to read the commitment from the Diamond,
 then `buildPrepareBasketTokenCall` to prepare the token. After verifying the
 token, finalize it with `buildCreatePreparedBasketTransaction`, or use
 `buildCreateStagedBasketTransaction` and `buildContinueBasketLaunchTransaction`
@@ -137,9 +146,7 @@ sent to the account are likewise outside the recovery surface.
 Read `positionCreationFee()` immediately before any direct or atomic Position
 creation and attach that exact native `value` to the transaction. The payable
 builders encode calldata only; transaction value remains an explicit wallet
-request field. Reusing an existing Position through `stake`,
-`stakeRiskShares`, `depositBasketCollateral`, or `mintBasketCollateral` does
-not pay the fee again. Zero means free Position creation.
+request field. The fee applies only to a new Position. Zero means free Position creation.
 
 `tokenURI(positionId)` returns minimal PositionNFT account metadata. Generated
 SVG identity belongs to the separate 5,555-token Genesis collection, whose
@@ -417,11 +424,9 @@ deployment-configured native LP fee in exact pips and the separate input/output 
 the checked-in Robinhood defaults are 3,000 native-fee pips and 50 hook-fee
 basis points on each leg. `splitSwapFee` carves the fixed 5% creator share first,
 then applies the pool-class allocation among protocol-owned liquidity,
-basket-stakers where applicable, global Statics stakers, and treasury. An
-unavailable basket-staker share routes to protocol-owned liquidity (or to
-treasury when the effective POL share is zero), an
-unavailable Statics-staker share routes to treasury, the creator share never
-falls back, and treasury absorbs rounding dust. Activated POL shares accumulate
+eligible BasketToken holders, global Statics stakers, and treasury. Treasury receives
+unavailable holder and Statics-staker shares and absorbs rounding dust. The creator
+share always goes to the pool creator. Activated POL shares accumulate
 as claim-backed, PoolId-local inventory until permissionless settlement into
 Diamond custody.
 

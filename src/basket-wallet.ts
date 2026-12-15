@@ -24,6 +24,22 @@ export const staticsWalletCreditAbi = parseAbi([
   "event BorrowedLiquidityProvided(uint256 indexed loanId, address indexed borrower, uint256 indexed basketId, address lpRecipient, uint256 sharesIn, uint256 basketSharesMinted, uint256[] v4TokenIds)",
 ]);
 
+export const staticsLendingErrorAbi = parseAbi([
+  "error BasketNotFound(uint256 basketId)",
+  "error LoanNotFound(uint256 loanId)",
+  "error UnauthorizedBorrower(uint256 loanId,address caller)",
+  "error InvalidReceiver()",
+  "error InvalidShares()",
+  "error ZeroPrincipal()",
+  "error ActionPaused(uint256 action)",
+  "error InsufficientVaultBalance(address asset,uint256 required,uint256 available)",
+  "error LoanExpired(uint256 loanId,uint40 maturity)",
+  "error LoanNotRecoverable(uint256 loanId,uint256 recoverableAt)",
+  "error MaturityOverflow()",
+  "error InsufficientTransferReceived(address asset,uint256 required,uint256 received)",
+  "error InvalidExtensionInputLength(uint256 provided,uint256 required)",
+]);
+
 export const staticsBasketHolderRewardsAbi = parseAbi([
   "function basketHolderEarned(uint256 basketId, address account, address asset) view returns (uint256 amount)",
   "function basketHolderRewardReserve(uint256 basketId, address asset) view returns (uint256 amount)",
@@ -56,7 +72,11 @@ export const staticsBasketRewardLedgerAbi = parseAbi([
 
 export const staticsBasketWalletTokenAbi = [
   ...staticsBasketWalletBalanceAbi,
-  ...parseAbi(["function rewardLedger() view returns (address)"]),
+  ...parseAbi([
+    "function rewardLedger() view returns (address)",
+    "error InsufficientSpendableBalance(address account,uint256 requested,uint256 available)",
+    "error InvalidCreditLock(address account,uint256 lockedShares,uint256 burnedShares)",
+  ]),
 ] as const;
 
 export type WalletLoanView = ContractFunctionReturnType<typeof staticsWalletCreditAbi, "view", "loan">;

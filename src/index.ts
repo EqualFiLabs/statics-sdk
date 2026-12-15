@@ -112,9 +112,7 @@ export type MorphoPosition = {
 
 export type StaticsMorphoMarket = {
   params: MorphoMarketParams;
-  kind: number;
   mode: number;
-  basketId: bigint;
 };
 
 export type StaticsMorphoPosition = {
@@ -2125,32 +2123,6 @@ export const staticsPositionErrorAbi = parseAbi([
   "error ERC721InsufficientApproval(address operator,uint256 tokenId)",
   "error ERC721InvalidApprover(address approver)",
   "error ERC721InvalidOperator(address operator)",
-]);
-
-export const staticsCollateralErrorAbi = parseAbi([
-  "error BasketNotFound(uint256 basketId)",
-  "error BasketNotActive(uint256 basketId,uint8 status)",
-  "error InvalidShares()",
-  "error InvalidReceiver()",
-  "error InsufficientTransferReceived(address token,uint256 required,uint256 received)",
-  "error InsufficientPositionShares(uint256 requested,uint256 available)",
-  "error PositionSharesLocked(uint256 requested,uint256 unlocked)",
-  "error InsufficientLockedShares(uint256 requested,uint256 locked)",
-]);
-
-export const staticsLendingErrorAbi = parseAbi([
-  "error BasketNotFound(uint256 basketId)",
-  "error LoanNotFound(uint256 loanId)",
-  "error InvalidReceiver()",
-  "error InvalidShares()",
-  "error ZeroPrincipal()",
-  "error ActionPaused(uint256 action)",
-  "error InsufficientVaultBalance(address asset,uint256 required,uint256 available)",
-  "error LoanExpired(uint256 loanId,uint40 maturity)",
-  "error LoanNotRecoverable(uint256 loanId,uint256 recoverableAt)",
-  "error MaturityOverflow()",
-  "error InsufficientTransferReceived(address asset,uint256 required,uint256 received)",
-  "error InvalidExtensionInputLength(uint256 provided,uint256 required)",
 ]);
 
 export const staticsRewardsErrorAbi = parseAbi([
@@ -4552,7 +4524,7 @@ export function decodeNonSwapStakerShareBpsResult(data: Hex): number {
   return decodeFunctionResult({ abi: staticsAbi, functionName: "nonSwapStakerShareBps", data });
 }
 
-/** Set the share of subsequent mint and redemption fees paid to eligible basket stakers. */
+/** Set the share of subsequent mint and redemption fees paid to eligible wallet holders. */
 export function buildSetBasketMintRedemptionStakerShareBpsCall(basketId: bigint, shareBps: number): Hex {
   if (!Number.isInteger(shareBps) || shareBps < 0 || shareBps > Number(BPS)) {
     throw new Error("Basket mint and redemption staker share must be an integer from 0 to 10000 basis points.");

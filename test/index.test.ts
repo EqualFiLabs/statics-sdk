@@ -209,7 +209,7 @@ import {
   STATICS_MAX_SUPPLY,
   STATICS_TREASURY_ALLOCATION,
   staticsBasketErrorAbi,
-  staticsCollateralErrorAbi,
+  staticsBasketWalletTokenAbi,
   staticsDollarCoreAbi,
   staticsDollarErrorAbi,
   staticsDollarPeripheryAbi,
@@ -2202,22 +2202,38 @@ describe("Statics unified calldata", () => {
       args: [10n ** 15n, 0n],
     });
 
-    const collateralError = encodeErrorResult({
-      abi: staticsCollateralErrorAbi,
-      errorName: "PositionSharesLocked",
-      args: [10n, 8n],
+    const spendableError = encodeErrorResult({
+      abi: staticsBasketWalletTokenAbi,
+      errorName: "InsufficientSpendableBalance",
+      args: [receiver, 10n, 8n],
     });
-    expect(
-      decodeErrorResult({
-        abi: staticsCollateralErrorAbi,
-        data: collateralError,
-      }),
-    ).toMatchObject({ errorName: "PositionSharesLocked", args: [10n, 8n] });
-    expect(
-      staticsCollateralErrorAbi.some(
-        (entry) => entry.type === "error" && entry.name === "PositionDepositTooRecent",
-      ),
-    ).toBe(false);
+    expect(spendableError.slice(0, 10)).toBe("0x6b61c097");
+    expect(decodeErrorResult({
+      abi: staticsBasketWalletTokenAbi,
+      data: spendableError,
+    })).toMatchObject({ errorName: "InsufficientSpendableBalance", args: [receiver, 10n, 8n] });
+
+    const lockError = encodeErrorResult({
+      abi: staticsBasketWalletTokenAbi,
+      errorName: "InvalidCreditLock",
+      args: [receiver, 8n, 10n],
+    });
+    expect(lockError.slice(0, 10)).toBe("0x0b720ffa");
+    expect(decodeErrorResult({
+      abi: staticsBasketWalletTokenAbi,
+      data: lockError,
+    })).toMatchObject({ errorName: "InvalidCreditLock", args: [receiver, 8n, 10n] });
+
+    const borrowerError = encodeErrorResult({
+      abi: staticsLendingErrorAbi,
+      errorName: "UnauthorizedBorrower",
+      args: [17n, receiver],
+    });
+    expect(borrowerError.slice(0, 10)).toBe("0x957fc45d");
+    expect(decodeErrorResult({
+      abi: staticsLendingErrorAbi,
+      data: borrowerError,
+    })).toMatchObject({ errorName: "UnauthorizedBorrower", args: [17n, receiver] });
 
     const rewardError = encodeErrorResult({
       abi: staticsRewardsErrorAbi,
