@@ -30,7 +30,7 @@ import {
   buildQuoteFlashLoanCall,
   buildClearProtocolPoolFeeRateCall,
   buildClaimRewardsCall,
-  buildClaimBasketRewardsCall,
+  buildClaimBasketHolderRewardCall,
   buildClaimGenesisLaunchRewardsCall,
   buildClaimAllGenesisLaunchRewardsCall,
   buildClaimAllGenesisLaunchTreasuryRewardsCall,
@@ -465,11 +465,11 @@ describe("Statics static basket quotes", () => {
       treasuryAmount: 21n,
     });
     expect(splitSwapFee(101n, configuration, false, true)).toEqual({
-      polAmount: 45n,
+      polAmount: 15n,
       basketStakerAmount: 0n,
       staticsStakerAmount: 30n,
       creatorAmount: 5n,
-      treasuryAmount: 21n,
+      treasuryAmount: 51n,
     });
     expect(splitSwapFee(101n, configuration, true, false)).toEqual({
       polAmount: 15n,
@@ -480,7 +480,7 @@ describe("Statics static basket quotes", () => {
     });
   });
 
-  it("routes an unavailable basket-staker share to treasury when the effective POL share is zero", () => {
+  it("routes an unavailable holder share to treasury when the effective POL share is zero", () => {
     const configuration = {
       inputFeePips: 25n,
       outputFeePips: 25n,
@@ -555,7 +555,7 @@ describe("Statics static basket quotes", () => {
   it("quotes proportional recovery and unlocks collateral beyond debt plus penalty", () => {
     const borrow = quoteBorrow(snapshot, 5n * 10n ** 18n);
     const recovery = quoteRecovery(snapshot, {
-      positionId: 17n,
+      borrower: receiver,
       basketId: snapshot.basketId,
       collateralShares: borrow.collateralShares,
       feeShares: borrow.feeShares,
@@ -1147,7 +1147,7 @@ describe("Statics static basket quotes", () => {
     expect(quote.pools[0]?.amount0Max).toBe(5n * 10n ** 18n);
     expect(quote.pools[0]?.amount1Max).toBe(5n * 10n ** 18n);
 
-    const data = buildBorrowAndProvideLiquidityCall(17n, 4n, 20n * 10n ** 18n, quote.pools, receiver);
+    const data = buildBorrowAndProvideLiquidityCall(4n, 20n * 10n ** 18n, quote.pools, receiver);
     expect(decodeFunctionData({ abi: staticsAbi, data }).functionName).toBe("borrowAndProvideLiquidity");
   });
 
@@ -1837,12 +1837,12 @@ describe("Statics unified calldata", () => {
       .toBe(true);
   });
 
-  it("keys basket borrowing by shared PositionNFT ID", () => {
-    const data = buildBorrowCall(17n, 4n, 5n * 10n ** 18n, receiver);
+  it("borrows against shares held by the wallet", () => {
+    const data = buildBorrowCall(4n, 5n * 10n ** 18n, receiver);
     const decoded = decodeFunctionData({ abi: staticsAbi, data });
     expect(decoded.functionName).toBe("borrow");
-    expect(data.slice(0, 10)).toBe("0x242011d5");
-    expect(decoded.args).toEqual([17n, 4n, 5n * 10n ** 18n, receiver]);
+    expect(data.slice(0, 10)).toBe("0xd6bda0c0");
+    expect(decoded.args).toEqual([4n, 5n * 10n ** 18n, receiver]);
   });
 
   it("exposes authoritative loan lifecycle reads, events, errors, and writes", () => {
@@ -1951,12 +1951,12 @@ describe("Statics unified calldata", () => {
     );
   });
 
-  it("decodes permanent basket reward forfeiture", () => {
-    expect(encodeEventArgs("BasketRewardForfeited", {
-      positionId: 17n, basketId: 7n, asset: assetB, amount: 23n,
+  it("decodes wallet holder reward claims", () => {
+    expect(encodeEventArgs("BasketHolderRewardClaimed", {
+      account: receiver, basketId: 7n, asset: assetB, amount: 23n,
     })).toMatchObject({
-      eventName: "BasketRewardForfeited",
-      args: { positionId: 17n, basketId: 7n, asset: assetB, amount: 23n },
+      eventName: "BasketHolderRewardClaimed",
+      args: { account: receiver, basketId: 7n, asset: assetB, amount: 23n },
     });
   });
 
@@ -1965,16 +1965,16 @@ describe("Statics unified calldata", () => {
     expect(
       decodeFunctionData({
         abi: staticsAbi,
-        data: buildClaimBasketRewardsCall(17n, 7n, receiver),
+        data: buildClaimBasketHolderRewardCall(7n, assetA),
       }),
     ).toEqual({
-      functionName: "claimBasketRewards",
-      args: [17n, 7n, receiver],
+      functionName: "claimBasketHolderReward",
+      args: [7n, assetA],
     });
     for (const functionName of [
-      "getBasketRewardAssets",
-      "getBasketRewards",
-      "basketRewardState",
+      "basketHolderEarned",
+      "basketHolderRewardReserve",
+      "basketHolderThirdPartyClaimsAllowed",
       "rewardSelection",
       "rewardEligibilityDelay",
       "rewardEligibilityBucketSize",
@@ -2043,8 +2043,6 @@ describe("Statics unified calldata", () => {
       ),
     ).toMatchObject({ stateMutability: "payable" });
     for (const functionName of [
-      "createAndMintBasketCollateral",
-      "createAndDepositBasketCollateral",
       "createAndStake",
     ]) {
       expect(
@@ -2088,8 +2086,6 @@ describe("Statics unified calldata", () => {
     }
     for (const functionName of [
       "positionPortfolioCounts",
-      "basketIdsOfPosition",
-      "loanIdsOfPosition",
       "globalRewardAssetsOfPosition",
       "riskSeriesIdsOfPosition",
       "morphoMarketIdsOfPosition",
@@ -2178,7 +2174,7 @@ describe("Statics unified calldata", () => {
     expect(
       staticsAbi.some(
         (entry) =>
-          entry.type === "event" && entry.name === "BasketCollateralDeposited",
+          entry.type === "event" && entry.name === "BasketHolderRewardClaimed",
       ),
     ).toBe(true);
 
@@ -2248,26 +2244,8 @@ describe("Statics unified calldata", () => {
     });
   });
 
-  it("decodes the complete six-field position portfolio and Morpho market pages", () => {
-    const basketPosition = {
-      depositedShares: 10n,
-      lockedShares: 4n,
-      rewardEligibleAt: 1_700_000_000n,
-    };
-    const encodedBasketPosition = encodeFunctionResult({
-      abi: staticsAbi,
-      functionName: "basketCollateralPosition",
-      result: basketPosition,
-    });
-    expect(decodeFunctionResult({
-      abi: staticsAbi,
-      functionName: "basketCollateralPosition",
-      data: encodedBasketPosition,
-    })).toEqual(basketPosition);
-
+  it("decodes the surviving position portfolio counts and Morpho market pages", () => {
     const counts: PositionPortfolioCounts = {
-      basketCount: 1n,
-      loanCount: 2n,
       globalRewardAssetCount: 3n,
       riskSeriesCount: 4n,
       morphoMarketCount: 5n,

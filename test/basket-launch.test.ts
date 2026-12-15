@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   decodeErrorResult,
   decodeEventLog,
@@ -6,6 +6,7 @@ import {
   encodeAbiParameters,
   encodeFunctionResult,
   type Hex,
+  type PublicClient,
 } from "viem";
 import {
   buildBasketCreationConfigurationHashCall,
@@ -18,6 +19,7 @@ import {
   buildSetBasketMintRedemptionStakerShareBpsCall,
   decodeBasketMintRedemptionStakerShareBpsResult,
   staticsAbi,
+  readBasketCreationConfigurationHash,
   type BasketLaunchTerms,
 } from "../src/index.js";
 
@@ -156,5 +158,18 @@ describe("Phase 2 basket governance", () => {
     const args = encodeAbiParameters([{ type: "uint16" }], [10_001]);
     expect(decodeErrorResult({ abi: staticsAbi, data: `0x606dd637${args.slice(2)}` }))
       .toMatchObject({ errorName: "InvalidBasketMintRedemptionStakerShareBps", args: [10_001] });
+  });
+});
+
+it("reads the launch commitment from the Diamond at the reviewed block", async () => {
+  const readContract = vi.fn().mockResolvedValue(preparationId);
+  const client = { readContract } as unknown as PublicClient;
+  const call = decodeFunctionData({ abi: staticsAbi, data: buildBasketCreationConfigurationHashCall(terms) });
+  expect(await readBasketCreationConfigurationHash(client, asset0, terms, 123n)).toBe(preparationId);
+  expect(readContract).toHaveBeenCalledWith({
+    address: asset0, abi: staticsAbi, functionName: "basketCreationConfigurationHash", args: call.args, blockNumber: 123n,
+  });
+  expect(staticsAbi.find((entry) => entry.type === "function" && entry.name === call.functionName)).toMatchObject({
+    stateMutability: "view",
   });
 });
