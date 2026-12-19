@@ -118,11 +118,9 @@ recovery penalty that fits inside the collateral remaining at that LTV.
 Callers also provide a launch deadline; use a short quote lifetime so stale
 initial prices cannot be executed later.
 
-Position builders cover global staking, optional BasketToken collateral,
-pull-based multi-asset reward claims, and position-owned borrowing. Borrowing
-calldata always includes a `positionId`; transfer of that ERC-721 moves the
-attached staking balance, claim checkpoints, collateral, and loan obligations
-together.
+PositionNFT builders cover global staking, multi-asset reward claims, and
+Morpho collateral and debt. Basket credit uses wallet-locked shares and a
+separate loan ID for each loan.
 
 The Morpho bindings distinguish tracked protocol collateral from arbitrary raw
 tokens held at a position's `StaticsMorphoAccount`.
@@ -430,6 +428,22 @@ share always goes to the pool creator. Activated POL shares accumulate
 as claim-backed, PoolId-local inventory until permissionless settlement into
 Diamond custody.
 
+Use `staticsBasketHookAbi` for basket markets and `staticsSwapFeeHookAbi` for
+public general markets. In the basket hook, `pendingFeeDistribution` includes
+`holderTreasuryFallback` in the distribution tuple, and
+`settleFeeDistribution` returns it separately alongside the four-field
+distribution. The fallback is already included in `treasury`. The maintenance
+tip is calculated on `treasury - holderTreasuryFallback`.
+`PendingFeeDistributionReallocated` reports the rerouted holder share in
+`basketStakerToTreasury` when it goes to treasury.
+
+To check a proposed holder allocation, call
+`canAccrueBasketCurrencyRewards(poolId, asset, amount)` on the Diamond using
+`staticsBasketSettlementAbi` or `staticsAbi`. Use wrapped native as the reward
+asset for a native pool currency. To mirror the basket hook's check for a new
+fee, pass the existing pending `basketStaker` amount plus the new holder
+share. Eligibility can change before settlement.
+
 Managed POL positions are explicit PositionManager NFTs owned by the installed
 `StaticsLiquidityManager` and bound as protocol positions in the Diamond.
 Governance configures the strategy operator with
@@ -483,8 +497,7 @@ PoolId-specific custody account. Protocol position IDs are independent of
 PositionManager token IDs and remain bound across liquidity-manager replacement.
 User v4 NFTs are discovered from PositionManager `Transfer` and manager
 `UserPositionMinted` events. They belong to the selected LP recipient and
-remain independent of PositionNFT transfers, repayment, extension, and
-recovery.
+remain independent of wallet loan repayment, extension, and recovery.
 
 `robinhoodChain` is generated from
 `deployments/robinhood-chain-4663.json` before SDK builds and tests. It is the
