@@ -13,8 +13,11 @@ execution or `execution: { kind: "router" }` for typed-router execution. A zap c
 also take a receiver. The router always pays the payer.
 
 Pass one caller-supplied route per constituent in Diamond order, or omit
-`routes` to quote the onchain preset for that direction. The SDK includes the
-paths it priced in the returned transaction. Each path is specified
+`routes` to quote the onchain preset for that direction. Inspect the priced paths
+in `quote.constituents[index].route`. Inline quotes send the paths with a zero
+`expectedPresetHash`. Preset quotes send the commitment and an empty path array.
+A missing preset fails quoting. Execution fails if the preset is cleared or
+its commitment changes after the quote. Each path is specified
 quote-to-constituent and can contain up to four v4 hops. USDG itself uses a
 one-currency, zero-hop path. Each hop includes the PoolKey and hook data.
 BasketTokens, native currency, cycles and conversion hooks cannot appear inside
@@ -42,9 +45,27 @@ allowance, spendable shares and execution bounds. Request a new quote after
 expiry or a change in execution terms.
 
 Encode custom requests with `encodeBasketConversionRequest` and
-`buildBasketConversionZapCall` to submit caller routes and bounds directly.
-Preset requests omit routes and still carry fresh bounds. Buying means exact
-basket output. Selling means exact basket input.
+`buildBasketConversionZapCall`. Use `packBasketAmounts` from the SDK root for
+`routeLimits`, with one quote-denominated bound per constituent. Buying sets
+maximum quote input for an exact basket output. Selling sets minimum quote
+output for an exact basket input.
+
+```ts
+import { packBasketAmounts } from "@statics-protocol/sdk";
+import { buildBasketConversionZapCall, hashBasketConversionRoutes } from "@statics-protocol/sdk/basket-conversion";
+
+const request = {
+  deadline, limit: maxQuoteIn, routeLimits: packBasketAmounts(maxQuoteInByConstituent),
+  expectedPresetHash: hashBasketConversionRoutes(reviewedPresetPaths), routes: [],
+};
+const data = buildBasketConversionZapCall("buy", poolId, shares, receiver, request);
+```
+
+For explicit execution, set `expectedPresetHash` to the zero bytes32 and pass
+the ordered paths in `routes`. The hash helper matches
+`keccak256(abi.encode(paths))` from the hook's preset event. A 16-constituent
+preset buy with route bounds of 100,000,000 raw quote units uses 452 calldata
+bytes.
 
 `buildBasketConversionRouterCall` accepts one conversion PoolId and one to four
 same-pair typed steps, including conversion. A mint→AMM sale or AMM purchase→redeem

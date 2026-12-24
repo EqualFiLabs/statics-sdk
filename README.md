@@ -77,16 +77,33 @@ share never falls back.
 
 `quoteMint` and `quoteRedeem` select the greatest qualifying static fee tier
 and reproduce the aggregate-supply rounding used onchain. Use the Diamond's
-quotes when building transactions against current supply. Mint and redemption
-fees accrue in constituent assets. Governance sets one holder share per basket
+quotes when building transactions against current supply. Pass constituent amounts
+in basket order to `buildMintCall`, `buildRedeemCall`, and
+`buildRedeemImpairedCall`. These builders and `buildExtendCall` take bigint
+arrays and encode the contract's packed bytes. For direct ABI use,
+`packBasketAmounts` writes one minimum width byte followed by 1–16 raw
+unsigned big-endian amounts at that width. Quotes and return amounts are arrays.
+
+Mint and redemption fees accrue in constituent assets. Governance sets one holder share per basket
 with `buildSetBasketMintRedemptionStakerShareBpsCall`. That share defaults to
 100%, with the remainder going to Treasury. Treasury receives the full fee
 when the basket has no eligible wallet shares or the constituent cannot be rewarded.
 
 Wallet reward reads and claim builders are available from `@statics-protocol/sdk/basket-wallet`.
 Read `walletEligibility` from the BasketToken's reward ledger for pending shares
-and their exact eligibility time. Use `basketHolderEarned` and claim each reward
-asset independently. Historical credits remain claimable after exit.
+and their exact eligibility time. Use `basketHolderEarned` per asset, then
+select the payouts in one self claim. Bit 0 selects the BasketToken and bit 1
+selects the first constituent. The result contains the BasketToken payout
+followed by each constituent payout in basket order, with zero for unselected
+positions. Historical credits remain claimable after exit. Third-party and
+batch claims continue to select a single asset for each call.
+
+```ts
+import { buildBasketHolderRewardMask, buildClaimBasketHolderRewardsCall } from "@statics-protocol/sdk/basket-wallet";
+
+const mask = buildBasketHolderRewardMask([0, 1], basket.assets.length);
+const data = buildClaimBasketHolderRewardsCall(basketId, mask, basket.assets.length);
+```
 
 Read `spendableBalanceOf` before borrowing, transferring, or redeeming.
 `buildBorrowCall` and `buildBorrowAndProvideLiquidityCall` lock wallet shares.
@@ -102,8 +119,9 @@ Each batch pays the POL activation fee only for the pools it activates.
 
 Use `quoteBasketConversion` from `@statics-protocol/sdk/basket-conversion` to
 prepare exact-share USDG buys or sells through the direct zap or typed router.
-Pass caller-supplied v4 paths or load the onchain preset. The quote includes
-the constituent fee amounts, spending bounds, and any approval calldata. A
+Pass caller-supplied v4 paths or load the onchain preset. Preset quotes commit
+to the exact paths read for that market and direction. The quote includes the
+paths, constituent fees, spending bounds, and any approval calldata. A
 sale checks spendable shares against wallet credit locks. Simulate the prepared
 call after approval and immediately before submission. See the
 [basket conversion guide](docs/basket-conversion.md).
