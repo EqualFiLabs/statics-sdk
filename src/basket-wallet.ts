@@ -1,9 +1,10 @@
 import { encodeFunctionData, parseAbi, type Address, type ContractFunctionReturnType, type Hex, type PublicClient } from "viem";
 import { staticsBasketWalletBalanceAbi } from "./basket-conversion.js";
+import { MAX_BASKET_CONSTITUENTS, packBasketAmounts } from "./packed-basket-amounts.js";
 
 export const staticsWalletCreditAbi = parseAbi([
   "function borrow(uint256 basketId, uint256 sharesIn, address receiver) returns (uint256 loanId, uint256[] principals)",
-  "function extend(uint256 loanId, uint256[] grossAmountsIn) returns (uint256[] receivedAmounts)",
+  "function extend(uint256 loanId, bytes packedGrossAmountsIn) returns (uint256[] receivedAmounts)",
   "function loan(uint256 loanId) view returns ((address borrower, uint256 basketId, uint256 collateralShares, uint256 feeShares, uint256 debtShares, uint256 penaltyShares, uint40 maturity, address[] assets, uint256[] principals))",
   "function outstandingPrincipal(uint256 basketId, address asset) view returns (uint256)",
   "function quoteBorrow(uint256 basketId, uint256 sharesIn) view returns ((uint256 feeShares, uint256 collateralShares, uint256 debtShares, uint256 penaltyShares, address[] assets, uint256[] principals) result)",
@@ -37,14 +38,15 @@ export const staticsLendingErrorAbi = parseAbi([
   "error LoanNotRecoverable(uint256 loanId,uint256 recoverableAt)",
   "error MaturityOverflow()",
   "error InsufficientTransferReceived(address asset,uint256 required,uint256 received)",
-  "error InvalidExtensionInputLength(uint256 provided,uint256 required)",
+  "error InvalidPackedAmounts()",
 ]);
 
 export const staticsBasketHolderRewardsAbi = parseAbi([
   "function basketHolderEarned(uint256 basketId, address account, address asset) view returns (uint256 amount)",
   "function basketHolderRewardReserve(uint256 basketId, address asset) view returns (uint256 amount)",
   "function basketHolderThirdPartyClaimsAllowed(address account) view returns (bool)",
-  "function claimBasketHolderReward(uint256 basketId, address asset) returns (uint256 paid)",
+  "function claimBasketHolderRewards(uint256 basketId, uint32 assetMask) returns (uint256[] paid)",
+  "error InvalidBasketHolderRewardAssetMask(uint32 assetMask)",
   "function claimBasketHolderRewardFor(uint256 basketId, address account, address asset) returns (uint256 paid)",
   "function claimForMany(uint256 basketId, address asset, address[] accounts) returns (uint256 totalPaid)",
   "function fundBasketHolderRewards(uint256 basketId, address asset, uint256 amount) returns (uint256 received)",
@@ -112,7 +114,7 @@ export function buildRepayCall(loanId: bigint): Hex {
 }
 
 export function buildExtendCall(loanId: bigint, grossAmountsIn: readonly bigint[]): Hex {
-  return encodeFunctionData({ abi: staticsWalletCreditAbi, functionName: "extend", args: [loanId, grossAmountsIn] });
+  return encodeFunctionData({ abi: staticsWalletCreditAbi, functionName: "extend", args: [loanId, packBasketAmounts(grossAmountsIn)] });
 }
 
 export function buildRecoverCall(loanId: bigint): Hex {
@@ -125,9 +127,37 @@ export function buildFundBasketHolderRewardsCall(basketId: bigint, asset: Addres
   });
 }
 
-export function buildClaimBasketHolderRewardCall(basketId: bigint, asset: Address): Hex {
+function rewardAssetCount(constituentCount: number): number {
+  if (!Number.isInteger(constituentCount) || constituentCount < 1 || constituentCount > MAX_BASKET_CONSTITUENTS) {
+    throw new Error("invalid basket constituent count");
+  }
+  return constituentCount + 1;
+}
+
+/** Bit 0 selects the BasketToken, and bits 1 through N select constituents in order. */
+export function buildBasketHolderRewardMask(
+  positions: readonly number[], constituentCount: number,
+): number {
+  const count = rewardAssetCount(constituentCount);
+  let mask = 0;
+  for (const position of positions) {
+    if (!Number.isInteger(position) || position < 0 || position >= count) {
+      throw new Error("invalid basket reward asset position");
+    }
+    mask |= 1 << position;
+  }
+  if (mask === 0) throw new Error("invalid basket reward asset mask");
+  return mask;
+}
+
+/** The claim returns N+1 amounts in bit order, with zero for each unselected asset. */
+export function buildClaimBasketHolderRewardsCall(basketId: bigint, assetMask: number, constituentCount: number): Hex {
+  const count = rewardAssetCount(constituentCount);
+  if (!Number.isInteger(assetMask) || assetMask < 1 || assetMask >= 2 ** count) {
+    throw new Error("invalid basket reward asset mask");
+  }
   return encodeFunctionData({
-    abi: staticsBasketHolderRewardsAbi, functionName: "claimBasketHolderReward", args: [basketId, asset],
+    abi: staticsBasketHolderRewardsAbi, functionName: "claimBasketHolderRewards", args: [basketId, assetMask],
   });
 }
 

@@ -18,6 +18,7 @@ import { staticsGaugeIncentivesAbi } from "./gauge-incentives.js";
 import { staticsMarketTapeAbi, staticsSwapCallbackAbi } from "./market-tape.js";
 import { staticsPositionMarketAbi } from "./position-market.js";
 import { staticsBasketDistributorAbi } from "./basket-conversion.js";
+import { packBasketAmounts } from "./packed-basket-amounts.js";
 import { staticsPoolCreatorAbi } from "./pool-creators.js";
 import {
   staticsBasketHolderRewardsAbi, staticsBasketWalletTokenAbi, staticsWalletCreditAbi,
@@ -32,6 +33,7 @@ export * from "./pool-creators.js";
 export * from "./range-gauges.js";
 export * from "./batch-rewards.js";
 export * from "./basket-conversion.js";
+export * from "./packed-basket-amounts.js";
 export * from "./basket-wallet.js";
 
 export const BPS = 10_000n;
@@ -1341,11 +1343,11 @@ export const staticsAbi = [
   "event BasketMintRedemptionStakerShareSet(uint256 indexed basketId,uint16 previousShareBps,uint16 newShareBps)",
   "error InvalidBasketMintRedemptionStakerShareBps(uint16 shareBps)",
   "event PreparedBasketTokenDeployed(bytes32 indexed preparationId,uint256 indexed basketId,address token)",
-  "function mint(uint256 basketId,uint256 shares,address receiver,uint256[] maxAmountsIn) returns (uint256[] amountsIn)",
-  "function redeem(uint256 basketId,uint256 shares,address receiver,uint256[] minAmountsOut) returns (uint256[] amountsOut)",
+  "function mint(uint256 basketId,uint256 shares,address receiver,bytes packedMaxAmountsIn) returns (uint256[] amountsIn)",
+  "function redeem(uint256 basketId,uint256 shares,address receiver,bytes packedMinAmountsOut) returns (uint256[] amountsOut)",
   "function markBasketAssetImpaired(uint256 basketId,address asset)",
   "function isBasketAssetImpaired(uint256 basketId,address asset) view returns (bool)",
-  "function redeemImpaired(uint256 basketId,uint256 shares,address receiver,uint256[] minAmountsOut) returns (uint256[] amountsOut)",
+  "function redeemImpaired(uint256 basketId,uint256 shares,address receiver,bytes packedMinAmountsOut) returns (uint256[] amountsOut)",
   "function quoteRedeemImpaired(uint256 basketId,uint256 shares) view returns (uint256[] amountsOut)",
   "event BasketAssetImpaired(uint256 indexed basketId,address indexed asset)",
   "event BasketImpairedRedeemed(uint256 indexed basketId,address indexed owner,address indexed receiver,uint256 shares)",
@@ -2034,6 +2036,7 @@ export const staticsBasketErrorAbi = parseAbi([
   "error InvalidReceiver()",
   "error InvalidShares()",
   "error InvalidAmountsLength()",
+  "error InvalidPackedAmounts()",
   "error MaximumInputExceeded(address asset,uint256 required,uint256 maximum)",
   "error MinimumOutputNotMet(address asset,uint256 actual,uint256 minimum)",
   "error ActionPaused(uint256 action)",
@@ -2924,7 +2927,7 @@ export function buildMintCall(
   receiver: Address,
   maxAmountsIn: readonly bigint[],
 ): Hex {
-  return encodeFunctionData({ abi: staticsAbi, functionName: "mint", args: [basketId, shares, receiver, maxAmountsIn] });
+  return encodeFunctionData({ abi: staticsAbi, functionName: "mint", args: [basketId, shares, receiver, packBasketAmounts(maxAmountsIn)] });
 }
 
 export function buildRedeemCall(
@@ -2933,7 +2936,18 @@ export function buildRedeemCall(
   receiver: Address,
   minAmountsOut: readonly bigint[],
 ): Hex {
-  return encodeFunctionData({ abi: staticsAbi, functionName: "redeem", args: [basketId, shares, receiver, minAmountsOut] });
+  return encodeFunctionData({ abi: staticsAbi, functionName: "redeem", args: [basketId, shares, receiver, packBasketAmounts(minAmountsOut)] });
+}
+
+export function buildRedeemImpairedCall(
+  basketId: bigint,
+  shares: bigint,
+  receiver: Address,
+  minAmountsOut: readonly bigint[],
+): Hex {
+  return encodeFunctionData({
+    abi: staticsAbi, functionName: "redeemImpaired", args: [basketId, shares, receiver, packBasketAmounts(minAmountsOut)],
+  });
 }
 
 export function buildClaimRewardsCall(
