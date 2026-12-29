@@ -77,3 +77,63 @@ fee rounding, impairment, pause and quarantine state. Marked baskets reject
 conversion; their explicit healthy-asset forfeiture exits remain separate actions.
 
 Registration and calldata helpers do not imply Uniswap UI or aggregator support.
+
+## Wallet credit in USDG
+
+Use `quoteBasketCreditConversion` from `@statics-protocol/sdk/basket-credit-conversion`
+with the trusted chain ID, Diamond, v4 quoter and USDG address. Pass the payer,
+conversion market PoolId, basket ID, and slippage in basis points. The SDK pins
+market identity, loan terms, impairment, routes and swap quotes to one block.
+Robinhood mainnet quotes require the USDG address from the chain manifest.
+
+- `operation: "borrow"` takes `sharesIn` and prepares a Diamond call to lock
+  the payer's spendable shares and sell the principal into USDG. The borrower
+  receives the USDG. No BasketToken approval or distributor authorization is
+  needed. `borrowQuote` gives the fee, collateral, and debt shares.
+- `operation: "extend"` takes `loanId` and prepares an exact-output purchase
+  of the constituent fees. The quote gives the current and next maturity and
+  expires by the current maturity. Only the borrower can extend.
+- `operation: "repay"` takes `loanId` and prepares an exact-output purchase of
+  the outstanding constituent principal. Any payer can repay, even after
+  maturity. The collateral goes to the original borrower.
+
+Omit `routes` to use the onchain preset for the operation's direction. Pass
+`expectedPresetHash` to confirm a reviewed preset. For inline routes, supply one
+quote-to-constituent path per asset in basket order. Every healthy path must
+avoid impaired currencies, including USDG when it is impaired. A zero-hop USDG
+constituent contributes its exact USDG amount. Repayment skips impaired legs,
+sets their bounds to zero, and allows an empty inline path at those indices.
+Repayment can use an active conversion market for an active, quarantined or
+exit-only basket with permitted routes. Borrowing and extension require an
+active, healthy basket. Direct repayment remains available when conversion is
+unavailable.
+
+`quote.quoteAmount` estimates the USDG receipt or spend. `quote.request.limit`
+sets the aggregate minimum receipt for a borrow or maximum spend for a payment.
+`quote.constituents` includes the exact in-kind amounts, route estimates and
+per-leg USDG bounds. Origination fees are in shares and extension fees are in
+constituents. The v4 quote reflects pool and applicable hook fees and price
+impact. A breakdown of trading fees and price impact is unavailable from the
+quoter, and gas is a separate cost. Separate leg quotes can diverge from full
+execution when routes share pools.
+
+For a nonzero repayment or extension, `quote.approval` describes the USDG
+allowance to the configured conversion zap. If `quote.approval.transaction`
+is present, submit it and wait for confirmation. Then call
+`simulateBasketCreditConversionQuote` and use its full-call settlement amount
+for the final preview. If you simulate via your wallet flow, pass the call's
+return data to `decodeBasketCreditConversionSimulationResult`. Submit
+`quote.transaction` from the original payer before the deadline. Request a
+fresh quote if the preset, loan state, allowance or execution bounds change.
+
+Use `validateBasketCreditConversionReceipt` to verify the Diamond's conversion
+settlement and standard loan events before reporting the actual USDG amount,
+loan ID, or new maturity. A receipt mismatch requires checking the confirmed
+transaction and re-reading the loan. The receipt helper checks the quoted
+maturity for extensions, so it can reject an extension that settled after
+another extension of the same loan.
+
+Use `buildBorrowToQuoteCall`, `buildRepayWithQuoteCall` or
+`buildExtendWithQuoteCall` to encode custom compact requests. The raw calldata
+builders require callers to resolve and verify the market and routes, simulate
+execution, and verify the confirmed settlement.

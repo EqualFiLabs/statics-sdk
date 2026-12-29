@@ -23,6 +23,10 @@
       "types": "./dist/basket-conversion.d.ts",
       "import": "./dist/basket-conversion.js"
     },
+    "./basket-credit-conversion": {
+      "types": "./dist/basket-credit-conversion.d.ts",
+      "import": "./dist/basket-credit-conversion.js"
+    },
     "./basket-wallet": {
       "types": "./dist/basket-wallet.d.ts",
       "import": "./dist/basket-wallet.js"

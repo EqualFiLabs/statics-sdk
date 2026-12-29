@@ -33,6 +33,7 @@ export * from "./pool-creators.js";
 export * from "./range-gauges.js";
 export * from "./batch-rewards.js";
 export * from "./basket-conversion.js";
+export * from "./basket-credit-conversion.js";
 export * from "./packed-basket-amounts.js";
 export * from "./basket-wallet.js";
 

@@ -126,6 +126,13 @@ sale checks spendable shares against wallet credit locks. Simulate the prepared
 call after approval and immediately before submission. See the
 [basket conversion guide](docs/basket-conversion.md).
 
+`quoteBasketCreditConversion` prepares USDG borrowing, repayment and extension
+through the Diamond. It returns the constituent amounts, per-route and
+aggregate USDG bounds, and any USDG approval. Use
+`simulateBasketCreditConversionQuote` before submission and
+`validateBasketCreditConversionReceipt` after mining. See the
+[USDG wallet credit guide](docs/basket-conversion.md#wallet-credit-in-usdg).
+
 `buildCreateBasketTransaction` returns basket creation calldata and the native `value` that must accompany it. Callers should read the current
 `creationFee()` and `protocolPolActivationFee()` from the Diamond immediately
 before preparing the transaction and pass both amounts to the builder. Its native
