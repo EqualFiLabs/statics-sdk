@@ -47,6 +47,7 @@ export const robinhoodChain = ${JSON.stringify({
     stateView: contract("stateView"),
     universalRouter: contract("universalRouter"),
     permit2: contract("permit2"),
+    usdg: contract("usdg"),
     weth: contract("weth"),
   },
 }, null, 2)} as const;

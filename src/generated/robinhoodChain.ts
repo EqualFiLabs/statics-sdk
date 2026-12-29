@@ -54,6 +54,10 @@ export const robinhoodChain = {
       "address": "0x000000000022D473030F116dDEE9F6B43aC78BA3",
       "runtimeCodeHash": "0x5208783f52488f7d3493e5e38311ab707c1d75457fe472a19b0b4d57d66a7fca"
     },
+    "usdg": {
+      "address": "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168",
+      "runtimeCodeHash": "0x864cc9ad53b338b82da1f7cab85ab0b3d5c8861acb422b6fec63cf36234f36a6"
+    },
     "weth": {
       "address": "0x0Bd7D308f8E1639FAb988df18A8011f41EAcAD73",
       "runtimeCodeHash": "0x5706be52f64875fee65a2cec0d80e47a23d8793cbe85d214b48445e2d05f5353"
