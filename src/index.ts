@@ -20,7 +20,7 @@ import { staticsPositionMarketAbi } from "./position-market.js";
 import { staticsBasketDistributorAbi } from "./basket-conversion.js";
 import { staticsPoolCreatorAbi } from "./pool-creators.js";
 import {
-  staticsBasketHolderRewardsAbi, staticsBasketWalletTokenAbi, staticsWalletCreditAbi,
+  staticsBasketHolderRewardsAbi, staticsBasketSettlementAbi, staticsBasketWalletTokenAbi, staticsWalletCreditAbi,
   type LiquidityParams,
 } from "./basket-wallet.js";
 
@@ -1324,6 +1324,7 @@ export const staticsAbi = [
   ...staticsBasketDistributorAbi,
   ...staticsWalletCreditAbi,
   ...staticsBasketHolderRewardsAbi,
+  ...staticsBasketSettlementAbi,
   ...parseAbi([
   `function createBasket(${basketLaunchTermsAbi}) payable returns (uint256 basketId,address token)`,
   `function prepareBasketToken(${basketLaunchTermsAbi},uint256 tokenNonce) returns (bytes32 preparationId,uint256 basketId,address token)`,
@@ -1698,36 +1699,53 @@ export const staticsMorphoErrorAbi = parseAbi([
   "error NotMorphoRecoveryBeneficiary(uint256 positionId,address caller,address beneficiary)",
 ]);
 
-export const staticsSwapFeeHookAbi = parseAbi([
+const swapFeePoolKeyAbi = "(address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks)";
+const swapFeeDistributionFields = "uint256 basketStaker,uint256 staticsStaker,uint256 creator,uint256 treasury";
+const sharedSwapFeeHookSignatures = [
   "function staticsDiamond() view returns (address)",
   "function poolManager() view returns (address)",
+  "function weth() view returns (address)",
   "function defaultFeeRate() view returns (uint16 inputFeePips,uint16 outputFeePips)",
   "function setDefaultFeeRate(uint16 inputFeePips,uint16 outputFeePips)",
   "function setPoolFeeRate(bytes32 poolId,uint16 inputFeePips,uint16 outputFeePips)",
   "function clearPoolFeeRate(bytes32 poolId)",
   "function poolFeeRate(bytes32 poolId) view returns ((uint16 inputFeePips,uint16 outputFeePips,bool overridden) rate)",
   "function basketFeeAllocation() view returns ((uint16 polShareBps,uint16 basketStakerShareBps,uint16 staticsStakerShareBps,uint16 treasuryShareBps) allocation)",
-  "function generalFeeAllocation() view returns ((uint16 polShareBps,uint16 staticsStakerShareBps,uint16 treasuryShareBps) allocation)",
   "function setBasketFeeAllocation((uint16 polShareBps,uint16 basketStakerShareBps,uint16 staticsStakerShareBps,uint16 treasuryShareBps) allocation)",
-  "function setGeneralFeeAllocation((uint16 polShareBps,uint16 staticsStakerShareBps,uint16 treasuryShareBps) allocation)",
-  "function registerPool((address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks) key,uint8 kind,address creator) returns (bytes32 poolId)",
-  "function decommissionPool((address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks) key)",
+  `function registerPool(${swapFeePoolKeyAbi} key,uint8 kind,address creator) returns (bytes32 poolId)`,
+  `function decommissionPool(${swapFeePoolKeyAbi} key)`,
   "function poolDecommissioned(bytes32 poolId) view returns (bool decommissioned)",
   "function poolRegistration(bytes32 poolId) view returns ((address currency0,address currency1,uint8 kind,address creator,bool registered) registration)",
   "function pendingProtocolPol(bytes32 poolId,address currency) view returns (uint256 amount)",
-  "function pendingFeeDistribution(bytes32 poolId,address currency) view returns ((uint256 basketStaker,uint256 staticsStaker,uint256 creator,uint256 treasury) distribution)",
+  "function pendingStakerRewards(address currency) view returns (uint256 amount)",
   "function claimLiability(address currency) view returns (uint256 amount)",
-  "function settleFeeDistribution((address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks) key,address currency,address receiver) returns ((uint256 basketStaker,uint256 staticsStaker,uint256 creator,uint256 treasury) distribution)",
-  "function settleProtocolPol((address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks) key,address currency,address receiver,uint256 maximumAmount) returns (uint256 amount)",
+  `function settleProtocolPol(${swapFeePoolKeyAbi} key,address currency,address receiver,uint256 maximumAmount) returns (uint256 amount)`,
   "event PoolRegistered(bytes32 indexed poolId,address indexed currency0,address indexed currency1,uint8 kind,address creator)",
   "event SwapLegFeeAccrued(bytes32 indexed poolId,address indexed currency,bool indexed specifiedLeg,uint256 realizedAmount,uint256 chargedAmount,uint256 polAmount,uint256 basketStakerAmount,uint256 staticsStakerAmount,uint256 creatorAmount,uint256 treasuryAmount)",
-  "event PendingFeeDistributionReallocated(bytes32 indexed poolId,address indexed currency,uint256 basketStakerToPol,uint256 staticsStakerToTreasury)",
+  "event PendingFeeDistributionReallocated(bytes32 indexed poolId,address indexed currency,uint256 basketStakerToPol,uint256 basketStakerToTreasury)",
   "event ProtocolPolSettled(bytes32 indexed poolId,address indexed currency,address indexed receiver,uint256 amount)",
   "event PoolDecommissioned(bytes32 indexed poolId)",
   "event PoolFeeRateSet(bytes32 indexed poolId,uint16 inputFeePips,uint16 outputFeePips,bool overridden)",
   "event DefaultFeeRateSet(uint16 inputFeePips,uint16 outputFeePips)",
   "event BasketFeeAllocationSet(uint16 polShareBps,uint16 basketStakerShareBps,uint16 staticsStakerShareBps,uint16 treasuryShareBps)",
+] as const;
+
+export const staticsSwapFeeHookAbi = parseAbi([
+  ...sharedSwapFeeHookSignatures,
+  `function pendingFeeDistribution(bytes32 poolId,address currency) view returns ((${swapFeeDistributionFields}) distribution)`,
+  `function settleFeeDistribution(${swapFeePoolKeyAbi} key,address currency,address receiver) returns ((${swapFeeDistributionFields}) distribution)`,
+  "function settleStakerRewards(address currency,address receiver,uint256 amount) returns (uint256 settled)",
+  "function generalFeeAllocation() view returns ((uint16 polShareBps,uint16 staticsStakerShareBps,uint16 treasuryShareBps) allocation)",
+  "function setGeneralFeeAllocation((uint16 polShareBps,uint16 staticsStakerShareBps,uint16 treasuryShareBps) allocation)",
   "event GeneralFeeAllocationSet(uint16 polShareBps,uint16 staticsStakerShareBps,uint16 treasuryShareBps)",
+]);
+
+/** The basket hook reports holderTreasuryFallback as part of treasury, excluded from the maintenance tip base. */
+export const staticsBasketHookAbi = parseAbi([
+  ...sharedSwapFeeHookSignatures,
+  `function pendingFeeDistribution(bytes32 poolId,address currency) view returns ((${swapFeeDistributionFields},uint256 holderTreasuryFallback) distribution)`,
+  `function settleFeeDistribution(${swapFeePoolKeyAbi} key,address currency,address receiver) returns ((${swapFeeDistributionFields}) distribution,uint256 holderTreasuryFallback)`,
+  "function settleStakerRewardsForPool(bytes32 poolId,address currency,address receiver,uint256 amount) returns (uint256 settled)",
 ]);
 
 export const staticsPermissionedSwapFeeHookAbi = parseAbi([
@@ -4527,7 +4545,7 @@ export function decodeNonSwapStakerShareBpsResult(data: Hex): number {
 /** Set the share of subsequent mint and redemption fees paid to eligible wallet holders. */
 export function buildSetBasketMintRedemptionStakerShareBpsCall(basketId: bigint, shareBps: number): Hex {
   if (!Number.isInteger(shareBps) || shareBps < 0 || shareBps > Number(BPS)) {
-    throw new Error("Basket mint and redemption staker share must be an integer from 0 to 10000 basis points.");
+    throw new Error("Basket mint and redemption holder share must be an integer from 0 to 10000 basis points.");
   }
   return encodeFunctionData({
     abi: staticsAbi,
