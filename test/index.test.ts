@@ -30,7 +30,7 @@ import {
   buildQuoteFlashLoanCall,
   buildClearProtocolPoolFeeRateCall,
   buildClaimRewardsCall,
-  buildClaimBasketHolderRewardCall,
+  buildClaimBasketHolderRewardsCall,
   buildClaimGenesisLaunchRewardsCall,
   buildClaimAllGenesisLaunchRewardsCall,
   buildClaimAllGenesisLaunchTreasuryRewardsCall,
@@ -1904,7 +1904,7 @@ describe("Statics unified calldata", () => {
         abi: staticsAbi,
         data: buildExtendCall(23n, [3n, 5n]),
       }),
-    ).toEqual({ functionName: "extend", args: [23n, [3n, 5n]] });
+    ).toEqual({ functionName: "extend", args: [23n, "0x010305"] });
     expect(
       decodeFunctionData({ abi: staticsAbi, data: buildRecoverCall(23n) }),
     ).toEqual({ functionName: "recover", args: [23n] });
@@ -1965,11 +1965,11 @@ describe("Statics unified calldata", () => {
     expect(
       decodeFunctionData({
         abi: staticsAbi,
-        data: buildClaimBasketHolderRewardCall(7n, assetA),
+        data: buildClaimBasketHolderRewardsCall(7n, 2, 2),
       }),
     ).toEqual({
-      functionName: "claimBasketHolderReward",
-      args: [7n, assetA],
+      functionName: "claimBasketHolderRewards",
+      args: [7n, 2],
     });
     for (const functionName of [
       "basketHolderEarned",
