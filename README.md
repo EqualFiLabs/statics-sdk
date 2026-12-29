@@ -126,6 +126,13 @@ sale checks spendable shares against wallet credit locks. Simulate the prepared
 call after approval and immediately before submission. See the
 [basket conversion guide](docs/basket-conversion.md).
 
+`quoteBasketCreditConversion` prepares USDG borrowing, repayment and extension
+through the Diamond. It returns the constituent amounts, per-route and
+aggregate USDG bounds, and any USDG approval. Use
+`simulateBasketCreditConversionQuote` before submission and
+`validateBasketCreditConversionReceipt` after mining. See the
+[USDG wallet credit guide](docs/basket-conversion.md#wallet-credit-in-usdg).
+
 `buildCreateBasketTransaction` returns basket creation calldata and the native `value` that must accompany it. Callers should read the current
 `creationFee()` and `protocolPolActivationFee()` from the Diamond immediately
 before preparing the transaction and pass both amounts to the builder. Its native
@@ -644,7 +651,10 @@ Governance can use `buildSetNonSwapStakerShareBpsCall(shareBps)` to set a value
 from 0 to 10,000; treasury receives the remainder. The default is 9,000.
 Changes apply to future non-swap accrual only. Revenue still routes entirely to
 treasury when the asset is restricted or has no eligible staking weight.
-This setting does not change a pool's swap-fee split.
+This setting is separate from basket credit allocation and pool swap fees.
+
+For basket origination, extensions, and recovery, see
+[Basket credit fee allocation](docs/basket-conversion.md#basket-credit-fee-allocation).
 
 ### Position statement events
 
