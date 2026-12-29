@@ -1,8 +1,18 @@
-import { encodeFunctionData, parseAbi, type Address, type ContractFunctionReturnType, type Hex, type PublicClient } from "viem";
+import {
+  decodeFunctionResult, encodeFunctionData, parseAbi, parseEventLogs,
+  type Address, type ContractFunctionReturnType, type Hex, type Log, type PublicClient,
+} from "viem";
 import { staticsBasketWalletBalanceAbi } from "./basket-conversion.js";
 import { MAX_BASKET_CONSTITUENTS, packBasketAmounts } from "./packed-basket-amounts.js";
 
+const creditFeeAllocationError = "error InvalidBasketCreditFeeAllocation(uint16 basketHolderShareBps, uint16 staticsStakerShareBps)";
+
 export const staticsWalletCreditAbi = parseAbi([
+  "function basketCreditFeeAllocation() view returns (uint16 basketHolderShareBps, uint16 staticsStakerShareBps)",
+  "function setBasketCreditFeeAllocation(uint16 basketHolderShareBps, uint16 staticsStakerShareBps)",
+  creditFeeAllocationError,
+  "event BasketCreditFeeAllocationSet(uint16 previousBasketHolderShareBps, uint16 previousStaticsStakerShareBps, uint16 basketHolderShareBps, uint16 staticsStakerShareBps)",
+  "event BasketCreditFeeDistributed(uint256 indexed loanId, uint256 indexed basketId, address indexed asset, uint8 kind, uint256 grossFee, uint256 basketHolderAmount, uint256 staticsStakerAmount, uint256 treasuryAmount)",
   "function borrow(uint256 basketId, uint256 sharesIn, address receiver) returns (uint256 loanId, uint256[] principals)",
   "function extend(uint256 loanId, bytes packedGrossAmountsIn) returns (uint256[] receivedAmounts)",
   "function loan(uint256 loanId) view returns ((address borrower, uint256 basketId, uint256 collateralShares, uint256 feeShares, uint256 debtShares, uint256 penaltyShares, uint40 maturity, address[] assets, uint256[] principals))",
@@ -26,6 +36,7 @@ export const staticsWalletCreditAbi = parseAbi([
 ]);
 
 export const staticsLendingErrorAbi = parseAbi([
+  creditFeeAllocationError,
   "error BasketNotFound(uint256 basketId)",
   "error LoanNotFound(uint256 loanId)",
   "error UnauthorizedBorrower(uint256 loanId,address caller)",
@@ -97,6 +108,53 @@ export type LiquidityParams = Readonly<{
 }>;
 
 export const MAX_BASKET_HOLDER_CLAIM_BATCH = 20;
+
+export const BasketCreditFeeKind = {
+  Origination: 0,
+  Extension: 1,
+  Recovery: 2,
+} as const;
+
+export type BasketCreditFeeAllocation = Readonly<{
+  basketHolderShareBps: number;
+  staticsStakerShareBps: number;
+}>;
+
+export function buildBasketCreditFeeAllocationCall(): Hex {
+  return encodeFunctionData({ abi: staticsWalletCreditAbi, functionName: "basketCreditFeeAllocation" });
+}
+
+/** Set the allocation for future basket credit fees. */
+export function buildSetBasketCreditFeeAllocationCall(
+  basketHolderShareBps: number, staticsStakerShareBps: number,
+): Hex {
+  if (!Number.isInteger(basketHolderShareBps) || !Number.isInteger(staticsStakerShareBps) ||
+      basketHolderShareBps < 0 || staticsStakerShareBps < 0 || basketHolderShareBps + staticsStakerShareBps > 10_000) {
+    throw new Error("Basket credit fee shares must be non-negative integer basis points totaling at most 10000.");
+  }
+  return encodeFunctionData({
+    abi: staticsWalletCreditAbi, functionName: "setBasketCreditFeeAllocation",
+    args: [basketHolderShareBps, staticsStakerShareBps],
+  });
+}
+
+export function decodeBasketCreditFeeAllocationResult(data: Hex): BasketCreditFeeAllocation {
+  const [basketHolderShareBps, staticsStakerShareBps] = decodeFunctionResult({
+    abi: staticsWalletCreditAbi, functionName: "basketCreditFeeAllocation", data,
+  });
+  return { basketHolderShareBps, staticsStakerShareBps };
+}
+
+/** Return the realized constituent fee allocations emitted by the supplied Diamond. */
+export function decodeBasketCreditFeeDistributions(diamond: Address, logs: readonly Log[]) {
+  const emitter = diamond.toLowerCase();
+  return parseEventLogs({
+    abi: staticsWalletCreditAbi,
+    eventName: "BasketCreditFeeDistributed",
+    strict: true,
+    logs: logs.filter(log => log.address.toLowerCase() === emitter),
+  }).map(({ args }) => args);
+}
 
 export function buildBorrowCall(basketId: bigint, sharesIn: bigint, receiver: Address): Hex {
   return encodeFunctionData({

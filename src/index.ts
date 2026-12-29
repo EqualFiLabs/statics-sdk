@@ -1984,6 +1984,8 @@ export type StaticsPositionEventArgs<Name extends StaticsPositionEventName> =
   ContractEventArgs<typeof staticsAbi, Name>;
 
 export type StaticsLendingEventName =
+  | "BasketCreditFeeAllocationSet"
+  | "BasketCreditFeeDistributed"
   | "LoanOriginated"
   | "LoanRepaid"
   | "LoanExtended"

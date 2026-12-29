@@ -1,0 +1,140 @@
+[
+  {
+    "type": "function",
+    "name": "basketCreditFeeAllocation",
+    "inputs": [],
+    "outputs": [
+      {
+        "name": "basketHolderShareBps",
+        "type": "uint16",
+        "internalType": "uint16"
+      },
+      {
+        "name": "staticsStakerShareBps",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "stateMutability": "view"
+  },
+  {
+    "type": "function",
+    "name": "setBasketCreditFeeAllocation",
+    "inputs": [
+      {
+        "name": "basketHolderShareBps",
+        "type": "uint16",
+        "internalType": "uint16"
+      },
+      {
+        "name": "staticsStakerShareBps",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ],
+    "outputs": [],
+    "stateMutability": "nonpayable"
+  },
+  {
+    "type": "event",
+    "name": "BasketCreditFeeAllocationSet",
+    "inputs": [
+      {
+        "name": "previousBasketHolderShareBps",
+        "type": "uint16",
+        "indexed": false,
+        "internalType": "uint16"
+      },
+      {
+        "name": "previousStaticsStakerShareBps",
+        "type": "uint16",
+        "indexed": false,
+        "internalType": "uint16"
+      },
+      {
+        "name": "basketHolderShareBps",
+        "type": "uint16",
+        "indexed": false,
+        "internalType": "uint16"
+      },
+      {
+        "name": "staticsStakerShareBps",
+        "type": "uint16",
+        "indexed": false,
+        "internalType": "uint16"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "event",
+    "name": "BasketCreditFeeDistributed",
+    "inputs": [
+      {
+        "name": "loanId",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "basketId",
+        "type": "uint256",
+        "indexed": true,
+        "internalType": "uint256"
+      },
+      {
+        "name": "asset",
+        "type": "address",
+        "indexed": true,
+        "internalType": "address"
+      },
+      {
+        "name": "kind",
+        "type": "uint8",
+        "indexed": false,
+        "internalType": "enum IStaticsLending.BasketCreditFeeKind"
+      },
+      {
+        "name": "grossFee",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "basketHolderAmount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "staticsStakerAmount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      },
+      {
+        "name": "treasuryAmount",
+        "type": "uint256",
+        "indexed": false,
+        "internalType": "uint256"
+      }
+    ],
+    "anonymous": false
+  },
+  {
+    "type": "error",
+    "name": "InvalidBasketCreditFeeAllocation",
+    "inputs": [
+      {
+        "name": "basketHolderShareBps",
+        "type": "uint16",
+        "internalType": "uint16"
+      },
+      {
+        "name": "staticsStakerShareBps",
+        "type": "uint16",
+        "internalType": "uint16"
+      }
+    ]
+  }
+]

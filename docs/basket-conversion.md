@@ -137,3 +137,26 @@ Use `buildBorrowToQuoteCall`, `buildRepayWithQuoteCall` or
 `buildExtendWithQuoteCall` to encode custom compact requests. The raw calldata
 builders require callers to resolve and verify the market and routes, simulate
 execution, and verify the confirmed settlement.
+
+## Basket credit fee allocation
+
+Read the Diamond's `basketCreditFeeAllocation()` using
+`buildBasketCreditFeeAllocationCall` and `decodeBasketCreditFeeAllocationResult`.
+The Diamond owner can use `buildSetBasketCreditFeeAllocationCall` with two
+non-negative integer basis-point values that sum to at most 10,000. Either
+share can be set to zero. Changes apply to future basket credit fees and emit
+`BasketCreditFeeAllocationSet`. The global non-swap share is configured separately.
+
+The defaults allocate 4,500 basis points each to eligible basket wallets and
+eligible STATICS stakers. For each constituent the two amounts are calculated
+on the same gross fee and rounded down to raw token units. Treasury receives
+the remainder and each unavailable reward leg independently. The gross fee
+comes from backing released by the origination share burn, the full constituent
+fee received on extension, or the recovery penalty after the 20% caller share.
+
+Use `decodeBasketCreditFeeDistributions(diamond, receipt.logs)` to read the actual
+allocations for each constituent from `BasketCreditFeeDistributed`. The event
+identifies the loan, basket, underlying asset, and fee kind (`Origination`,
+`Extension`, or `Recovery`). Use this event alone to count basket credit revenue.
+`GlobalFeeAccrued` entries for the same fee record the staker and Treasury
+allocations in the global reward books.
