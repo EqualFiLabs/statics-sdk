@@ -198,7 +198,6 @@ export const staticsGenesisAbi = parseAbi([
   "function protocol() view returns (address)",
   "function launchFinalized() view returns (bool)",
   "function contractURI() view returns (string)",
-  "function externalURLBase() view returns (string)",
   "function owner() view returns (address)",
   "function pendingOwner() view returns (address)",
   "function ownerOf(uint256 tokenId) view returns (address)",
@@ -680,11 +679,6 @@ export type GenesisRewardBook = {
   totalClaimable: bigint;
   totalClaimed: bigint;
   treasuryClaimable: bigint;
-};
-
-export type ProtocolRevenueLiabilities = {
-  creator: bigint;
-  partner: bigint;
 };
 
 export type PermitSignature = {
@@ -1279,7 +1273,7 @@ export const staticsAbi = [
   "function claimRewards(uint256 positionId,address[] assets,address receiver,uint256[] minAmountsOut) returns (uint256[] amountsOut)",
   "function distributeTreasuryFees(address asset) returns (uint256 amount)",
   "function rewardAsset(address asset) view returns ((uint256 eligibleStake,uint256 eligibleWeight,uint256 pendingStake,uint256 pendingWeight,uint256 indexRay,uint256 indexedReserve,uint256 totalClaimable) state)",
-  "function maxRewardAssetsPerPosition() pure returns (uint256)",
+  "function maxRewardAssetsPerPosition() view returns (uint256)",
   "function nonSwapStakerShareBps() view returns (uint16)",
   "function setNonSwapStakerShareBps(uint16 shareBps)",
   "error InvalidNonSwapStakerShareBps(uint256 shareBps)",
@@ -1365,12 +1359,6 @@ export const staticsAbi = [
   "event MorphoAccountTokenRecovered(uint256 indexed positionId,address indexed token,address indexed receiver,uint256 amount,uint256 received)",
   "event MorphoPerformanceFeeConfigured(address indexed router,uint16 feeBps,uint16 operatorShareBps,address indexed rewardAsset)",
   "event MorphoPerformanceFeeRouted(address indexed router,uint256 realizedYield,uint256 feeAmount,uint256 operatorAmount,uint256 treasuryAmount)",
-  "function creatorRewardCredit(address creator,address asset) view returns (uint256)",
-  "function partnerAccrued(address recipient,address asset) view returns (uint256)",
-  "function partnerRecipient() view returns (address)",
-  "function partnerDistributionTipBps() view returns (uint16)",
-  "function protocolRevenueLiabilities(address asset) view returns (uint256 creator,uint256 partner)",
-  "function distributePartnerRevenue(address recipient,address asset) returns (uint256 distributed,uint256 tip)",
   "function flashLoan(uint256 basketId,uint256 shares,address receiver,bytes data)",
   "function quoteFlashLoan(uint256 basketId,uint256 shares) view returns (address[] assets,uint256[] amounts,uint256[] fees)",
   "function flashLoanAsset(address asset,uint256 amount,address receiver,bytes data)",
@@ -1424,8 +1412,6 @@ export const staticsAbi = [
   "function redeemPegged(uint256 profileId,uint256 staticsDollarAmount,uint256 minimumCollateralOut,address receiver) returns (uint8 status,uint256 collateralOut)",
   "function redeemPeggedWithPermit(uint256 profileId,uint256 staticsDollarAmount,uint256 minimumCollateralOut,address receiver,(uint256 value,uint256 deadline,uint8 v,bytes32 r,bytes32 s) permitSignature) returns (uint8 status,uint256 collateralOut)",
   "function peggedRedemptionStatus() view returns (uint8 status,uint256 unhealthyProfileBitmap,uint256 totalSeniorDeficitWad,uint256 recoveryAvailableAt)",
-  "function peggedProtocolRevenue(uint256 profileId,address token) view returns (uint256 amount)",
-  "function claimPeggedProtocolRevenue(uint256 profileId,uint256 amount,address receiver) returns (uint256 spent,uint256 received)",
   "function installCanonicalPoolIntegration(address poolManager,address hook)",
   "function installPermissionedPoolIntegration(address hook,address router,address positionManager,address quoter)",
   "function permissionedLiquidityIntegration() view returns (address hook,address router,address positionManager,address quoter,bool installed)",
@@ -1540,8 +1526,6 @@ export const staticsAbi = [
   "event GenesisRewardsClaimed(uint256 indexed genesisId,address indexed owner,address indexed asset,address receiver,uint256 amount)",
   "event GenesisOwnerRewardsClaimed(address indexed owner,address indexed asset,address indexed receiver,uint256 amount)",
   "event GenesisTreasuryRewardsClaimed(address indexed asset,address indexed receiver,uint256 amount)",
-  "event PartnerRevenueAccrued(address indexed recipient,address indexed asset,uint256 amount)",
-  "event PartnerRevenueDistributed(address indexed recipient,address indexed asset,address indexed caller,uint256 grossAmount,uint256 distributedAmount,uint256 tip)",
   "event LiquidityIntegrationInstalled(address indexed poolManager,address indexed hook)",
   "event CanonicalPoolInitialized(uint256 indexed basketId,address indexed asset,bytes32 indexed poolId,address currency0,address currency1,uint160 sqrtPriceX96,int24 tick)",
   "event ProtocolPoolCreated(bytes32 indexed poolId,address indexed creator,address indexed currency0,address currency1,uint24 lpFee,int24 tickSpacing,uint160 sqrtPriceX96,int24 tick)",
@@ -1580,7 +1564,6 @@ export const staticsAbi = [
   "event PermissionedTrustedPeripherySet(address indexed periphery,bool trusted)",
   "event LiquidityManagerReplaced(address indexed oldManager,address indexed newManager)",
   "event LiquidityManagerInstalled(address indexed manager)",
-  "event CanonicalPoolSyncedToManager(uint256 indexed basketId,address indexed asset,bytes32 indexed poolId,address manager)",
   "event ProtocolPolTreasuryAccrued(uint256 indexed basketId,address indexed sourcePoolAsset,address indexed rewardAsset,uint256 amount)",
   "event BasketLiquidityUnwound(uint256 indexed basketId,address indexed asset,bytes32 indexed poolId,uint256 constituentReleased,uint256 basketTokensBurned)",
   ]),
@@ -1742,11 +1725,11 @@ export const staticsLiquidityManagerAbi = parseAbi([
   "function positionManager() view returns (address)",
   "function poolManager() view returns (address)",
   "function permit2() view returns (address)",
-  "function mintUserPosition(((address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks) poolKey,int24 tickLower,int24 tickUpper,uint256 liquidity,uint256 amount0Limit,uint256 amount1Limit,uint256 deadline) request,address recipient,address refundRecipient) returns ((uint256 tokenId,uint256 spent0,uint256 received0,uint256 spent1,uint256 received1) movement,uint256 refund0,uint256 refund1)",
-  "function mintManagedPosition(((address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks) poolKey,int24 tickLower,int24 tickUpper,uint256 liquidity,uint256 amount0Limit,uint256 amount1Limit,uint256 deadline) request,address refundRecipient) returns ((uint256 tokenId,uint128 liquidityBefore,uint128 liquidityAfter,uint256 spent0,uint256 spent1,uint256 received0,uint256 received1,uint256 refund0,uint256 refund1) movement)",
+  "function mintUserPosition(((address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks) poolKey,int24 tickLower,int24 tickUpper,uint256 liquidity,uint256 amount0Limit,uint256 amount1Limit,uint256 deadline) request,address recipient,address refundRecipient) payable returns ((uint256 tokenId,uint256 spent0,uint256 received0,uint256 spent1,uint256 received1) movement,uint256 refund0,uint256 refund1)",
+  "function mintManagedPosition(((address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks) poolKey,int24 tickLower,int24 tickUpper,uint256 liquidity,uint256 amount0Limit,uint256 amount1Limit,uint256 deadline) request,address refundRecipient) payable returns ((uint256 tokenId,uint128 liquidityBefore,uint128 liquidityAfter,uint256 spent0,uint256 spent1,uint256 received0,uint256 received1,uint256 refund0,uint256 refund1) movement)",
   "function attachManagedPosition(address owner,bytes32 expectedPoolId,uint256 tokenId) returns ((bytes32 poolId,(address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks) poolKey,int24 tickLower,int24 tickUpper,uint128 liquidity,address owner,address subscriber) state)",
   "function inspectManagedPosition(uint256 tokenId) view returns ((bytes32 poolId,(address currency0,address currency1,uint24 fee,int24 tickSpacing,address hooks) poolKey,int24 tickLower,int24 tickUpper,uint128 liquidity,address owner,address subscriber) state)",
-  "function increaseManagedPosition((uint256 tokenId,uint128 liquidity,uint256 amount0Limit,uint256 amount1Limit,uint256 deadline,address receiver) request) returns ((uint256 tokenId,uint128 liquidityBefore,uint128 liquidityAfter,uint256 spent0,uint256 spent1,uint256 received0,uint256 received1,uint256 refund0,uint256 refund1) movement)",
+  "function increaseManagedPosition((uint256 tokenId,uint128 liquidity,uint256 amount0Limit,uint256 amount1Limit,uint256 deadline,address receiver) request) payable returns ((uint256 tokenId,uint128 liquidityBefore,uint128 liquidityAfter,uint256 spent0,uint256 spent1,uint256 received0,uint256 received1,uint256 refund0,uint256 refund1) movement)",
   "function decreaseManagedPosition((uint256 tokenId,uint128 liquidity,uint256 amount0Limit,uint256 amount1Limit,uint256 deadline,address receiver) request) returns ((uint256 tokenId,uint128 liquidityBefore,uint128 liquidityAfter,uint256 spent0,uint256 spent1,uint256 received0,uint256 received1,uint256 refund0,uint256 refund1) movement)",
   "function collectManagedPositionFees((uint256 tokenId,uint128 liquidity,uint256 amount0Limit,uint256 amount1Limit,uint256 deadline,address receiver) request) returns ((uint256 tokenId,uint128 liquidityBefore,uint128 liquidityAfter,uint256 spent0,uint256 spent1,uint256 received0,uint256 received1,uint256 refund0,uint256 refund1) movement)",
   "function burnManagedPosition((uint256 tokenId,uint128 liquidity,uint256 amount0Limit,uint256 amount1Limit,uint256 deadline,address receiver) request) returns ((uint256 tokenId,uint128 liquidityBefore,uint128 liquidityAfter,uint256 spent0,uint256 spent1,uint256 received0,uint256 received1,uint256 refund0,uint256 refund1) movement)",
@@ -1859,7 +1842,6 @@ export type StaticsLiquidityEventName =
   | "CreatorRevenueRecipientSet"
   | "LiquidityManagerReplaced"
   | "LiquidityManagerInstalled"
-  | "CanonicalPoolSyncedToManager"
   | "ProtocolPolTreasuryAccrued"
   | "BasketLiquidityUnwound"
   | "BorrowedLiquidityPositionMinted"
@@ -1993,7 +1975,6 @@ export const staticsBasketErrorAbi = parseAbi([
   "error InvalidPoolLaunchTickSpacing(address asset,int24 tickSpacing)",
   "error InvalidPoolLaunchPrice(address asset,uint160 sqrtPriceAssetPerBasketX96)",
   "error InvalidPoolLaunchLiquidity(address asset,uint256 pairedAssetAmount)",
-  "error CanonicalPoolAlreadyAssociated(bytes32 poolId,uint256 basketId,address asset)",
   "error LaunchInputExceedsMaximum(address asset,uint256 required,uint256 maximum)",
   "error InsufficientLaunchAssetReceived(address asset,uint256 required,uint256 received)",
   "error LaunchDebitExceedsMaximum(address asset,uint256 actualDebit,uint256 maximum)",
@@ -2009,7 +1990,6 @@ export const staticsProtocolPoolErrorAbi = parseAbi([
   "error DeadlineExpired(uint256 deadline)",
   "error InvalidTickSpacing(int24 tickSpacing)",
   "error InvalidPoolPrice(uint160 sqrtPriceBPerAX96)",
-  "error InvalidFeeRate(uint16 inputFeePips,uint16 outputFeePips)",
   "error PoolAlreadyInitialized(bytes32 poolId)",
   "error PoolAlreadyRegisteredInHook(bytes32 poolId)",
   "error ActionPaused(uint256 action)",
@@ -2024,10 +2004,6 @@ export const staticsProtocolPoolErrorAbi = parseAbi([
   "error LiquidityManagerBindingMismatch(address manager,address expected,address actual)",
   "error LiquidityManagerUnchanged(address manager)",
   "error InvalidMaintenanceConfig()",
-  "error InsufficientMarketHistory(bytes32 poolId,uint256 target)",
-  "error ExcessiveSpotTickDeviation(bytes32 poolId,int24 spotTick,int24 twapTick,uint24 maximum)",
-  "error EmptyMaintenanceResult()",
-  "error LiquidityManagerApprovalMismatch(address manager,bool expected)",
   "error OnlySwapFeeHook(address caller,address expected)",
   "error InvalidRewardAsset(bytes32 poolId,address asset)",
   "error GeneralPoolBasketReward(bytes32 poolId,uint256 amount)",
@@ -2080,7 +2056,6 @@ export const staticsRewardsErrorAbi = parseAbi([
   "error MinimumOutputNotMet(address asset,uint256 actual,uint256 minimum)",
   "error NoRewards(uint256 positionId)",
   "error OnlySwapFeeHook(address caller,address expected)",
-  "error IncompatibleRewardAsset(address asset,uint256 requested,uint256 received)",
   "error InvalidStakingToken()",
   "error InvalidRewardAsset(address asset)",
   "error RewardAssetAlreadyOptedIn(uint256 positionId,address asset)",
@@ -2115,8 +2090,6 @@ export const staticsProtocolRevenueErrorAbi = parseAbi([
   "error GeneralPoolBasketReward(bytes32 poolId,uint256 amount)",
   "error MinimumOutputNotMet(address asset,uint256 actual,uint256 minimum)",
   "error IncompatibleRevenueAsset(address asset,uint256 expected,uint256 actual)",
-  "error InvalidPartnerTip(uint16 tipBps)",
-  "error InvalidPartnerRecipient(address recipient)",
 ]);
 
 export const staticsTokenErrorAbi = parseAbi([
@@ -3070,14 +3043,6 @@ export function buildMorphoWithdrawCall(
     abi: morphoBlueAbi,
     functionName: "withdraw",
     args: [marketParams, assets, shares, onBehalf, receiver],
-  });
-}
-
-export function buildDistributePartnerRevenueCall(recipient: Address, asset: Address): Hex {
-  return encodeFunctionData({
-    abi: staticsAbi,
-    functionName: "distributePartnerRevenue",
-    args: [recipient, asset],
   });
 }
 
@@ -4394,18 +4359,6 @@ export function buildRedeemPeggedWithPermitCall(
     abi: staticsAbi,
     functionName: "redeemPeggedWithPermit",
     args: [profileId, staticsDollarAmount, minimumCollateralOut, receiver, permitSignature],
-  });
-}
-
-export function buildClaimPeggedProtocolRevenueCall(
-  profileId: bigint,
-  amount: bigint,
-  receiver: Address,
-): Hex {
-  return encodeFunctionData({
-    abi: staticsAbi,
-    functionName: "claimPeggedProtocolRevenue",
-    args: [profileId, amount, receiver],
   });
 }
 

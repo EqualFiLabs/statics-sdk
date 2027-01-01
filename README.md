@@ -4,6 +4,28 @@ This package mirrors Statics static-basket rounding, builds calldata for the
 single user-facing `StaticsDiamond`, and defines an adapter for sourcing or
 selling basket constituents.
 
+## Check ABI parity
+
+In a clean Statics protocol checkout, initialize the contract dependencies and
+run `forge build` with the repository's Foundry toolchain. The baseline for this
+check is protocol commit `eed7bc8a9daf2c9e27869c37686291a8c7470b94`. From the SDK
+checkout with Node.js 22, point `STATICS_PROTOCOL_OUT` at the resulting Foundry
+`out` directory and run:
+
+```sh
+npm ci --ignore-scripts
+npm run build
+npm run test:abi-parity -- "$STATICS_PROTOCOL_OUT"
+```
+
+The check compares the SDK's curated ABI exports with compiled Diamond,
+facet, and selected contract artifacts. It checks function inputs and
+outputs, tuple fields, mutability, and event indexing. Standalone parameter
+labels can differ. It verifies the swap callback in both directions and
+takes the manually emitted gauge allocation event from its Solidity interface.
+The check covers ABI declarations, with deployment selectors and live
+compatibility outside its scope.
+
 ## Standalone Genesis launch
 
 The SDK also exposes the standalone Genesis contracts that launch before the
@@ -523,10 +545,6 @@ transfer. Reward reads distinguish actual stake from multiplier-adjusted
 effective weight. Before a weight-changing action, clients should check each
 selected asset with `rewardBookNeedsCheckpoint` and submit bounded
 `checkpointRewardAssets` batches when required.
-
-Creator swap revenue is pull based through `claimCreatorRevenue`. Partner
-revenue is distributed permissionlessly through `distributePartnerRevenue`;
-the caller receives the configured tip from the accrued partner amount.
 
 `quoteRangeAmounts` mirrors Uniswap v4 `TickMath` and `SqrtPriceMath` input
 rounding. `quoteBorrowAndProvideLiquidity` combines range amounts with the net proceeds

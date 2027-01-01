@@ -81,7 +81,7 @@ export type MarketObservation = {
 };
 
 export const staticsSwapCallbackAbi = parseAbi([
-  "function afterStaticsPoolSwap(bytes32 poolId,int256 poolDelta,uint256 staticsFeesPacked,uint8 flags)",
+  "function afterStaticsPoolSwap(bytes32 poolId,int256 poolDelta,uint256 staticsFeesPacked,uint256 staticsStakerFeesPacked,uint8 flags)",
 ]);
 
 export const staticsMarketTapeAbi = parseAbi([

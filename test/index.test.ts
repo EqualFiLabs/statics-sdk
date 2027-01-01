@@ -80,7 +80,6 @@ import {
   buildActivateGenesisCall,
   buildCheckpointRewardAssetsCall,
   buildClaimCreatorRevenueCall,
-  buildDistributePartnerRevenueCall,
   buildLinkGenesisCall,
   buildUnlinkGenesisCall,
   buildBorrowMorphoUsdCall,
@@ -139,7 +138,6 @@ import {
   MAX_SQRT_PRICE,
   buildReplaceLiquidityManagerCall,
   buildTestnetFaucetClaimCall,
-  buildClaimPeggedProtocolRevenueCall,
   buildClaimReturnedRiskCall,
   buildPreviewExpiredRiskRecoveryCall,
   buildPreviewReturnedRiskClaimCall,
@@ -2290,7 +2288,7 @@ describe("Statics unified calldata", () => {
       .toBe(false);
   });
 
-  it("encodes Genesis, checkpoint, creator, and partner actions", () => {
+  it("encodes Genesis, checkpoint, and creator actions", () => {
     expect(decodeFunctionData({ abi: staticsAbi, data: buildCheckpointRewardAssetsCall([assetA, assetB]) }))
       .toMatchObject({ functionName: "checkpointRewardAssets" });
     expect(decodeFunctionData({ abi: staticsAbi, data: buildLinkGenesisCall(7n, 9n) }))
@@ -2322,8 +2320,6 @@ describe("Statics unified calldata", () => {
       abi: staticsAbi,
       data: buildClaimCreatorRevenueCall(revenuePoolId, assetA, receiver, 5n),
     })).toEqual({ functionName: "claimCreatorRevenue", args: [revenuePoolId, assetA, receiver, 5n] });
-    expect(decodeFunctionData({ abi: staticsAbi, data: buildDistributePartnerRevenueCall(receiver, assetA) }))
-      .toEqual({ functionName: "distributePartnerRevenue", args: [receiver, assetA] });
     expect(staticsGenesisAbi.some((entry) => entry.type === "event" && entry.name === "ConsecutiveTransfer"))
       .toBe(true);
     expect(staticsTokenAbi.some((entry) => entry.type === "function" && entry.name === "FIXED_SUPPLY"))
@@ -2794,7 +2790,7 @@ describe("Statics unified calldata", () => {
       .toBe("recombineToETHWithPermit");
   });
 
-  it("encodes pegged wrapper and protocol revenue paths", () => {
+  it("encodes pegged wrapper paths", () => {
     const mint = buildMintPeggedCall(2n, 100n, 101n, receiver);
     const mintDecoded = decodeFunctionData({ abi: staticsAbi, data: mint });
     expect(mintDecoded.functionName).toBe("mintPegged");
@@ -2837,11 +2833,6 @@ describe("Statics unified calldata", () => {
       functionName: "redeemPeggedWithPermit",
       args: [2n, 100n, 99n, receiver, permitSignature],
     });
-
-    const claim = buildClaimPeggedProtocolRevenueCall(2n, 7n, receiver);
-    const claimDecoded = decodeFunctionData({ abi: staticsAbi, data: claim });
-    expect(claimDecoded.functionName).toBe("claimPeggedProtocolRevenue");
-    expect(claimDecoded.args).toEqual([2n, 7n, receiver]);
   });
 
   it("encodes the fixed testnet faucet claim", () => {
