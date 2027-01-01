@@ -1,5 +1,3 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   staticsAbi,
   staticsBasketConversionAbi,
@@ -22,43 +20,39 @@ import {
   staticsWalletCreditAbi,
 } from "../dist/index.js";
 import { assertAbiSubset } from "./abi-shape.mjs";
+import { loadFoundryAbis } from "./foundry-abis.mjs";
 
 const [outDir] = process.argv.slice(2);
 if (!outDir || process.argv.length !== 3) {
   throw new Error("Usage: npm run test:abi-parity -- <protocol Foundry output directory>");
 }
 
-const artifactPath = (name) => join(outDir, `${name}.sol`, `${name}.json`);
-
-function readArtifact(name) {
-  const path = artifactPath(name);
-  const artifact = JSON.parse(readFileSync(path, "utf8"));
-  const compilationTarget = artifact.metadata?.settings?.compilationTarget ?? {};
-  const source = Object.keys(compilationTarget).find((file) => compilationTarget[file] === name);
-  if (!Array.isArray(artifact.abi) || !source) {
-    throw new Error(`Invalid Foundry artifact for ${name} at ${path}`);
-  }
-  return { abi: artifact.abi, source };
-}
-
-function contractAbi(name) {
-  const { abi, source } = readArtifact(name);
-  if (!source.startsWith("src/") || !source.endsWith(`/${name}.sol`)) {
-    throw new Error(`Unexpected protocol source for ${name}: ${source}`);
-  }
-  return abi;
-}
-
-const diamondAbi = [];
-for (const directory of readdirSync(outDir, { withFileTypes: true })) {
-  if (!directory.isDirectory() || !/(?:Facet|Diamond)\.sol$/.test(directory.name)) continue;
-  const name = directory.name.slice(0, -4);
-  if (!existsSync(artifactPath(name))) continue;
-  const { abi, source } = readArtifact(name);
-  if (/^src\/(?:diamond|facets|dollar|position)\//.test(source)) {
-    diamondAbi.push(...abi);
-  }
-}
+const sources = {
+  BasketConversionFacet: "src/facets/BasketConversionFacet.sol",
+  BasketCreditConversionFacet: "src/facets/BasketCreditConversionFacet.sol",
+  BasketCreditPaymentFacet: "src/facets/BasketCreditPaymentFacet.sol",
+  BorrowLiquidityFacet: "src/facets/BorrowLiquidityFacet.sol",
+  IStaticsGaugeIncentives: "src/interfaces/IStaticsGaugeIncentives.sol",
+  IStaticsRangeGauge: "src/interfaces/IStaticsRangeGauge.sol",
+  IStaticsSwapCallback: "src/interfaces/IStaticsSwapCallback.sol",
+  LendingFacet: "src/facets/LendingFacet.sol",
+  LendingRecoveryFacet: "src/facets/LendingRecoveryFacet.sol",
+  ProtocolRevenueFacet: "src/facets/ProtocolRevenueFacet.sol",
+  RangeGaugeCallbackFacet: "src/facets/RangeGaugeCallbackFacet.sol",
+  RangeGaugeFacet: "src/facets/RangeGaugeFacet.sol",
+  RangeGaugeLivenessFacet: "src/facets/RangeGaugeLivenessFacet.sol",
+  RangeGaugePositionFacet: "src/facets/RangeGaugePositionFacet.sol",
+  RangeGaugePositionManagementFacet: "src/facets/RangeGaugePositionManagementFacet.sol",
+  RangeGaugeViewFacet: "src/facets/RangeGaugeViewFacet.sol",
+  StaticsBasketConversionHook: "src/liquidity/StaticsBasketConversionHook.sol",
+  StaticsBasketConversionRouter: "src/liquidity/StaticsBasketConversionRouter.sol",
+  StaticsBasketConversionZap: "src/liquidity/StaticsBasketConversionZap.sol",
+  StaticsGenesis: "src/tokens/StaticsGenesis.sol",
+  StaticsLiquidityManager: "src/liquidity/StaticsLiquidityManager.sol",
+  StaticsProtocolInit: "src/diamond/StaticsProtocolInit.sol",
+};
+const { abiFor, diamondAbi } = loadFoundryAbis(outDir, Object.values(sources));
+const contractAbi = (name) => abiFor(sources[name]);
 
 // The gauge incentive facet emits this event with log3, so Solidity exposes
 // its declaration in the interface artifact only.
