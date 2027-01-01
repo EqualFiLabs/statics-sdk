@@ -9,7 +9,7 @@ import {
   validateBasketCreditConversionReceipt, type BasketCreditConversionQuoteOptions,
 } from "../src/basket-credit-conversion.js";
 import { hashBasketConversionRoutes, type BasketConversionRoute } from "../src/basket-conversion.js";
-import { staticsWalletCreditAbi } from "../src/basket-wallet.js";
+import { packBasketCreditDraw, staticsWalletCreditAbi } from "../src/basket-wallet.js";
 import { packBasketAmounts, unpackBasketAmounts, v4PoolId } from "../src/index.js";
 import { robinhoodChain } from "../src/generated/robinhoodChain.js";
 import solidityAbi from "./fixtures/basket-credit-conversion-abi.json";
@@ -27,7 +27,7 @@ const quoteToken = robinhoodChain.contracts.usdg.address;
 const chainId = robinhoodChain.chainId;
 const basketId = 7n;
 const loanId = 0n;
-const sharesIn = 300n;
+const walletBalance = 300n;
 const blockNumber = 1000n;
 const timestamp = 100n;
 const maturity = 150;
@@ -46,12 +46,17 @@ const routes: readonly BasketConversionRoute[] = [
 ];
 const request = { deadline: 220n, limit: 50n, routeLimits: packBasketAmounts([10n, 40n]),
   expectedPresetHash: zeroHash, routes };
-const borrowOptions = { ...baseOptions, operation: "borrow", sharesIn } as const;
-const repayOptions = { ...baseOptions, operation: "repay", payer: otherPayer, loanId } as const;
+const principalPayments = [{ asset: quoteToken, amount: 100n }, { asset, amount: 20n }];
+const draw = { basketId, increase: false, gross: [{ asset: quoteToken, amount: 101n }, { asset, amount: 21n }],
+  maxLockedShares: 200n } as const;
+const borrowOptions = { ...baseOptions, operation: "borrow", draw } as const;
+const repayOptions = { ...baseOptions, operation: "repay", payer: otherPayer, loanId, amounts: principalPayments } as const;
 const extendOptions = { ...baseOptions, operation: "extend", loanId } as const;
-const borrowQuote = { feeShares: 3n, collateralShares: 297n, debtShares: 100n, penaltyShares: 13n,
-  assets, principals: [100n, 20n] };
-const loan = { ...borrowQuote, borrower, basketId, maturity };
+const borrowQuote = { assets, gross: [101n, 21n], fees: [1n, 1n], net: [100n, 20n], principals: [101n, 21n],
+  maturity, creditIncrement: 1n, currentLockedShares: 0n, resultingLockedShares: 150n, releasedBackingUsed: [0n, 0n],
+  recoveryBurnShares: 100n, maxRecoveryBurnShares: 120n };
+const loan = { loanId, borrower, basketId, maturity, assets, principals: [100n, 20n],
+  impairedPrincipals: [0n, 0n], recoverableAt: 3_750n };
 const market = { key, basketId, basketToken, quote: quoteToken, active: true };
 const basket = { assets, token: basketToken, status: 0, loanDuration };
 
@@ -66,8 +71,7 @@ function fixture(overrides: Record<string, unknown> = {}) {
     quoteBorrow: borrowQuote,
     quoteExtension: [assets, [5n, 1n]],
     loan,
-    lockedBalanceOf: 50n,
-    spendableBalanceOf: sharesIn,
+    balanceOf: walletBalance,
     preset: routes,
     allowance: 0n,
     isBasketToken: false,
@@ -99,17 +103,21 @@ const minedReceipt = (logs: readonly Log[]) => ({ status: "success" as const, lo
 const settlementArgs = { loanId, poolId, quote: quoteToken, quoteAmount: 300n };
 
 describe("basket credit conversion ABI", () => {
-  it.each([
-    ["borrowToQuote", buildBorrowToQuoteCall, sharesIn, "0x008b9552"],
-    ["repayWithQuote", buildRepayWithQuoteCall, loanId, "0x9a278cfd"],
-    ["extendWithQuote", buildExtendWithQuoteCall, loanId, "0xf63a6df0"],
-  ] as const)("encodes %s against the compiled Solidity interface", (functionName, buildCall, amount, selector) => {
-    const prepared = buildCall(poolId, amount, request);
-    expect(prepared.slice(0, 10)).toBe(selector);
-    expect(prepared).toBe(encodeFunctionData({ abi: solidityAbi as Abi, functionName, args: [poolId, amount, request] }));
-    const preset = { ...request, routes: [], expectedPresetHash: hashBasketConversionRoutes(routes),
-      routeLimits: packBasketAmounts(Array(16).fill(100_000_000n)) };
-    expect(buildCall(poolId, amount, preset)).toHaveLength(2 + 420 * 2);
+  it("encodes all credit conversions against the compiled Solidity interface", () => {
+    const preset = { ...request, routes: [], expectedPresetHash: hashBasketConversionRoutes(routes) };
+    for (const conversionRequest of [request, preset]) {
+      expect(buildBorrowToQuoteCall(poolId, assets, draw, conversionRequest)).toBe(encodeFunctionData({
+        abi: solidityAbi as Abi, functionName: "borrowToQuote",
+        args: [poolId, { basketId, increase: false, loanId, gross: "0x016515", maxLockedShares: 200n,
+          maxReleasedBackingUsed: "0x" }, conversionRequest],
+      }));
+      expect(buildRepayWithQuoteCall(poolId, loanId, assets, principalPayments, conversionRequest)).toBe(encodeFunctionData({
+        abi: solidityAbi as Abi, functionName: "repayWithQuote", args: [poolId, loanId, "0x016414", conversionRequest],
+      }));
+      expect(buildExtendWithQuoteCall(poolId, loanId, conversionRequest)).toBe(encodeFunctionData({
+        abi: solidityAbi as Abi, functionName: "extendWithQuote", args: [poolId, loanId, conversionRequest],
+      }));
+    }
   });
 
   it("matches compiled request names, settlement event signatures and indexed fields", () => {
@@ -128,15 +136,19 @@ describe("basket credit conversion ABI", () => {
     }
   });
 
-  it("accepts skipped inline routes only for zero-bounded repayment legs", () => {
+  it("requires zero limits and empty inline paths for skipped constituent selection", () => {
     const skipped = { currencies: [], pools: [], hookData: [] };
     const withSkip = { ...request, routeLimits: packBasketAmounts([10n, 0n]), routes: [routes[0], skipped] };
-    expect(buildRepayWithQuoteCall(poolId, loanId, withSkip)).toBeDefined();
-    expect(() => buildRepayWithQuoteCall(poolId, loanId, { ...withSkip, routeLimits: request.routeLimits })).toThrow("shape");
-    expect(() => buildExtendWithQuoteCall(poolId, loanId, withSkip)).toThrow("shape");
-    expect(() => buildBorrowToQuoteCall(poolId, sharesIn, withSkip)).toThrow("shape");
-    expect(() => buildBorrowToQuoteCall(poolId, 0n, request)).toThrow("shares");
-    expect(() => buildRepayWithQuoteCall(poolId, -1n, request)).toThrow("loan ID");
+    const selectiveDraw = { ...draw, gross: draw.gross.slice(0, 1) };
+    const selectivePayment = principalPayments.slice(0, 1);
+    expect(buildRepayWithQuoteCall(poolId, loanId, assets, selectivePayment, withSkip)).toBeDefined();
+    expect(buildBorrowToQuoteCall(poolId, assets, selectiveDraw, withSkip)).toBeDefined();
+    expect(buildExtendWithQuoteCall(poolId, loanId, withSkip)).toBeDefined();
+    expect(() => buildRepayWithQuoteCall(poolId, loanId, assets, selectivePayment, request)).toThrow("skipped");
+    expect(() => buildBorrowToQuoteCall(poolId, assets, draw, withSkip)).toThrow("selected");
+    expect(() => buildBorrowToQuoteCall(poolId, assets, { ...draw, gross: [] }, request)).toThrow("positive amount");
+    expect(() => buildRepayWithQuoteCall(poolId, loanId, assets, [{ asset: basketToken, amount: 1n }], request))
+      .toThrow("unknown basket asset");
   });
 });
 
@@ -158,7 +170,58 @@ describe("USDG credit quotes", () => {
     expect(simulateContract).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ blockNumber, address: quoter,
       functionName: "quoteExactInputSingle", args: [expect.objectContaining({ exactAmount: 20n, zeroForOne: false })] }));
     expect(decodeFunctionData({ abi: staticsBasketCreditConversionAbi, data: quote.transaction.data }))
-      .toMatchObject({ functionName: "borrowToQuote", args: [poolId, sharesIn, quote.request] });
+      .toMatchObject({ functionName: "borrowToQuote", args: [poolId, packBasketCreditDraw(assets, draw), quote.request] });
+  });
+
+  it("bounds increases to before maturity and preserves loan ID zero", async () => {
+    const { client, call, getBlock, readContract } = fixture();
+    const increasing = { ...draw, increase: true, loanId } as const;
+    const quote = await quoteBasketCreditConversion(client, { ...borrowOptions, draw: increasing });
+    expect(quote.request.deadline).toBe(149n);
+    expect(readContract).toHaveBeenCalledWith(expect.objectContaining({
+      functionName: "quoteBorrow", args: [borrower, { basketId, increase: true, loanId, gross: "0x016515",
+        maxLockedShares: 0n, maxReleasedBackingUsed: "0x" }],
+    }));
+    call.mockResolvedValueOnce({ data: encodeFunctionResult({
+      abi: solidityAbi as Abi, functionName: "borrowToQuote", result: [1n, 300n],
+    }) });
+    await expect(simulateBasketCreditConversionQuote(client, quote)).rejects.toThrow("unexpected loan ID");
+    getBlock.mockResolvedValueOnce({ number: blockNumber, timestamp: BigInt(maturity) });
+    await expect(quoteBasketCreditConversion(client, { ...borrowOptions, draw: increasing })).rejects.toThrow("loan expired");
+  });
+
+  it("uses the exact USDG amount for zero-hop draws and partial repayments", async () => {
+    const { client, simulateContract } = fixture({ quoteBorrow: { ...borrowQuote, gross: [101n, 0n], net: [100n, 0n],
+      fees: [1n, 0n], principals: [101n, 0n], releasedBackingUsed: [3n, 0n] } });
+    const selectedDraw = { ...draw, gross: draw.gross.slice(0, 1),
+      maxReleasedBackingUsed: [{ asset: quoteToken, amount: 3n }] } as const;
+    const sale = await quoteBasketCreditConversion(client, { ...borrowOptions, draw: selectedDraw, routes });
+    expect(sale.quoteAmount).toBe(100n);
+    expect(sale.request.routes[1].currencies).toEqual([]);
+    expect(unpackBasketAmounts(sale.request.routeLimits)).toEqual([99n, 0n]);
+
+    const pay = await quoteBasketCreditConversion(client, { ...repayOptions, amounts: [{ asset: quoteToken, amount: 10n }],
+      routes });
+    expect(pay.quoteAmount).toBe(10n);
+    expect(pay.request.routes[1].currencies).toEqual([]);
+    expect(unpackBasketAmounts(pay.request.routeLimits)).toEqual([11n, 0n]);
+    expect(decodeFunctionData({ abi: staticsBasketCreditConversionAbi, data: pay.transaction.data }).args?.[2])
+      .toBe("0x010a00");
+    expect(simulateContract).not.toHaveBeenCalled();
+  });
+
+  it("allows a skipped healthy constituent as the intermediate in a selected route", async () => {
+    const terminal = address("99");
+    const selectedRoute = { currencies: [quoteToken, asset, terminal],
+      pools: [makePool(quoteToken, asset), makePool(asset, terminal)], hookData: ["0x", "0x"] } as const;
+    const marketAssets = [...assets, terminal];
+    const { client, simulateContract } = fixture({ basket: { ...basket, assets: marketAssets },
+      loan: { ...loan, assets: marketAssets, principals: [100n, 20n, 5n] } });
+    const skipped = { currencies: [], pools: [], hookData: [] };
+    const quote = await quoteBasketCreditConversion(client, { ...repayOptions, amounts: [{ asset: terminal, amount: 5n }],
+      routes: [skipped, skipped, selectedRoute] });
+    expect(unpackBasketAmounts(quote.request.routeLimits)).toEqual([0n, 0n, 202n]);
+    expect(simulateContract).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ functionName: "quoteExactOutput" }));
   });
 
   it("uses exact-output prices and one capped USDG approval for repayment by anyone after maturity", async () => {
@@ -241,7 +304,10 @@ describe("USDG credit quotes", () => {
     [extendOptions, { basket: { ...basket, status: 2 } }, "market unavailable"],
     [borrowOptions, { pausedActions: 2n }, "borrow paused"],
     [extendOptions, { pausedActions: 4n }, "extend paused"],
-    [borrowOptions, { spendableBalanceOf: sharesIn - 1n }, "insufficient spendable"],
+    [borrowOptions, { balanceOf: 149n }, "insufficient wallet shares"],
+    [{ ...borrowOptions, draw: { ...draw, maxLockedShares: 149n } }, {}, "authorized maximum"],
+    [borrowOptions, { quoteBorrow: { ...borrowQuote, releasedBackingUsed: [1n, 0n] } }, "released backing use"],
+    [{ ...repayOptions, amounts: [{ asset, amount: 21n }] }, {}, "exceeds healthy principal"],
     [extendOptions, { loan: { ...loan, borrower: otherPayer } }, "only the borrower"],
     [extendOptions, { loan: { ...loan, maturity: 99 } }, "loan expired"],
     [extendOptions, { loan: { ...loan, maturity: 2 ** 40 - 1 } }, "maturity overflow"],
@@ -255,14 +321,17 @@ describe("USDG credit quotes", () => {
 
   it("skips impaired legs without quoting them and writes zero limits in presets and inline calls", async () => {
     const { client, simulateContract } = fixture({ basket: { ...basket, status: 2 },
+      loan: { ...loan, principals: [100n, 0n], impairedPrincipals: [0n, 20n] },
       isBasketAssetImpaired: ([, token]: [bigint, Address]) => token === asset });
-    const preset = await quoteBasketCreditConversion(client, repayOptions);
+    const selected = { ...repayOptions, amounts: principalPayments.slice(0, 1) };
+    await expect(quoteBasketCreditConversion(client, repayOptions)).rejects.toThrow("exceeds healthy principal");
+    const preset = await quoteBasketCreditConversion(client, selected);
     expect(preset.constituents[1]).toMatchObject({ asset, amount: 0n, impaired: true, quoteAmount: 0n, quoteLimit: 0n });
     expect(preset.request.expectedPresetHash).toBe(hashBasketConversionRoutes(routes));
     expect(preset.request.routes).toEqual([]);
     expect(preset.request.limit).toBe(101n);
     expect(unpackBasketAmounts(preset.request.routeLimits)).toEqual([101n, 0n]);
-    const inline = await quoteBasketCreditConversion(client, { ...repayOptions, routes });
+    const inline = await quoteBasketCreditConversion(client, { ...selected, routes });
     expect(inline.request.routes[1]).toEqual({ currencies: [], pools: [], hookData: [] });
     expect(inline.request.expectedPresetHash).toBe(zeroHash);
     expect(simulateContract).not.toHaveBeenCalled();
@@ -277,17 +346,15 @@ describe("USDG credit quotes", () => {
       const { client, simulateContract } = fixture({ basket: { ...basket, status: 2, assets: expandedAssets },
         loan: { ...loan, assets: expandedAssets, principals: [100n, 20n, 5n] }, preset: paths,
         isBasketAssetImpaired: ([, token]: [bigint, Address]) => token === impairedToken });
-      await expect(quoteBasketCreditConversion(client, repayOptions)).rejects.toThrow("impaired currency");
+      await expect(quoteBasketCreditConversion(client, { ...repayOptions, amounts: [{ asset: a, amount: 5n }] }))
+        .rejects.toThrow("impaired currency");
       expect(simulateContract).not.toHaveBeenCalled();
     }
   });
 
-  it.each([
-    [repayOptions, { basket: { ...basket, status: 2 }, isBasketAssetImpaired: true }],
-    [extendOptions, { quoteExtension: [assets, [0n, 0n]] }],
-  ])("allows a zero-cost payment with no quote-token approval case %#", async (options, responses) => {
-    const { client, simulateContract, readContract } = fixture(responses);
-    const quote = await quoteBasketCreditConversion(client, options as BasketCreditConversionQuoteOptions);
+  it("allows a zero-fee extension with no quote-token approval", async () => {
+    const { client, simulateContract, readContract } = fixture({ quoteExtension: [assets, [0n, 0n]] });
+    const quote = await quoteBasketCreditConversion(client, extendOptions);
     expect(quote).toMatchObject({ quoteAmount: 0n, request: { limit: 0n }, approval: undefined });
     expect(unpackBasketAmounts(quote.request.routeLimits)).toEqual([0n, 0n]);
     expect(simulateContract).not.toHaveBeenCalled();
@@ -315,22 +382,28 @@ describe("credit settlement verification", () => {
     call.mockResolvedValue({ data: returned });
     await expect(simulateBasketCreditConversionQuote(client, quote)).resolves.toEqual({ loanId, quoteAmount: 299n });
     const borrowed = eventLog(solidityAbi as Abi, "LoanBorrowedToQuote", { ...settlementArgs, borrower });
-    const originated = { ...borrowQuote, basketId, loanId, borrower, receiver: borrower, sharesIn, maturity };
+    const drawn = { basketId, loanId, borrower, receiver: borrower, increase: false, maturity };
+    const changes = borrowQuote.gross.map((principal, index) => eventLog(staticsWalletCreditAbi, "LoanPrincipalChanged",
+      { basketId, loanId, borrower, asset: assets[index], previousPrincipal: 0n, principal }));
     expect(validateBasketCreditConversionReceipt(minedReceipt([borrowed,
-      eventLog(staticsWalletCreditAbi, "LoanOriginated", originated)]), quote))
+      eventLog(staticsWalletCreditAbi, "LoanDrawn", drawn), ...changes]), quote))
       .toEqual({ loanId, quoteAmount: 300n, maturity: 150n });
     expect(() => validateBasketCreditConversionReceipt(minedReceipt([borrowed,
-      eventLog(staticsWalletCreditAbi, "LoanOriginated", { ...originated, collateralShares: 200n })]), quote))
-      .toThrow("loan origination");
+      eventLog(staticsWalletCreditAbi, "LoanDrawn", { ...drawn, increase: true }), ...changes]), quote))
+      .toThrow("loan draw");
+    expect(() => validateBasketCreditConversionReceipt(minedReceipt([borrowed,
+      eventLog(staticsWalletCreditAbi, "LoanDrawn", drawn), changes[0]]), quote)).toThrow("principal change");
   });
 
   it("binds the repayment receipt to exact quote token, Diamond, market, payer, original borrower and loan", async () => {
     const { client } = fixture();
     const quote = await quoteBasketCreditConversion(client, repayOptions);
     const args = { ...settlementArgs, payer: otherPayer };
-    const directRepaid = eventLog(staticsWalletCreditAbi, "LoanRepaid", { loanId, borrower, payer: otherPayer });
+    const directRepaid = eventLog(staticsWalletCreditAbi, "LoanRepaid", { loanId, basketId, borrower, payer: otherPayer });
+    const changes = principalPayments.map(({ asset, amount }) => eventLog(staticsWalletCreditAbi, "LoanPrincipalChanged",
+      { basketId, loanId, borrower, asset, previousPrincipal: amount, principal: 0n }));
     const converted = eventLog(solidityAbi as Abi, "LoanRepaidWithQuote", args);
-    expect(validateBasketCreditConversionReceipt(minedReceipt([directRepaid, converted]), quote)).toEqual({ loanId, quoteAmount: 300n });
+    expect(validateBasketCreditConversionReceipt(minedReceipt([directRepaid, converted, ...changes]), quote)).toEqual({ loanId, quoteAmount: 300n });
     for (const invalid of [{ loanId: 1n }, { payer: borrower }, { poolId: zeroHash }, { quote: asset }]) {
       const event = eventLog(solidityAbi as Abi, "LoanRepaidWithQuote", { ...args, ...invalid });
       expect(() => validateBasketCreditConversionReceipt(minedReceipt([directRepaid, event]), quote)).toThrow("settlement event");
@@ -338,8 +411,23 @@ describe("credit settlement verification", () => {
     expect(() => validateBasketCreditConversionReceipt(minedReceipt([converted, converted, directRepaid]), quote)).toThrow("ambiguous");
     expect(() => validateBasketCreditConversionReceipt(minedReceipt([directRepaid, { ...converted, address: zap }]), quote))
       .toThrow("settlement event");
-    expect(() => validateBasketCreditConversionReceipt(minedReceipt([converted]), quote)).toThrow("repayment event");
+    expect(() => validateBasketCreditConversionReceipt(minedReceipt([converted, ...changes]), quote)).toThrow("repayment event");
     expect(() => validateBasketCreditConversionReceipt({ status: "reverted", logs: [] }, quote)).toThrow("reverted");
+  });
+
+  it("rejects skipped, unknown and repeated principal changes in a selective settlement", async () => {
+    const { client } = fixture();
+    const quote = await quoteBasketCreditConversion(client, { ...repayOptions, amounts: principalPayments.slice(0, 1) });
+    const converted = eventLog(solidityAbi as Abi, "LoanRepaidWithQuote", { ...settlementArgs, quoteAmount: 100n, payer: otherPayer });
+    const repaid = eventLog(staticsWalletCreditAbi, "LoanRepaid", { loanId, basketId, borrower, payer: otherPayer });
+    const change = { basketId, loanId, borrower, asset: quoteToken, previousPrincipal: 100n, principal: 0n };
+    const valid = eventLog(staticsWalletCreditAbi, "LoanPrincipalChanged", change);
+    expect(validateBasketCreditConversionReceipt(minedReceipt([converted, repaid, valid]), quote)).toEqual({ loanId, quoteAmount: 100n });
+    for (const unexpected of [asset, basketToken, quoteToken]) {
+      const extra = eventLog(staticsWalletCreditAbi, "LoanPrincipalChanged", { ...change, asset: unexpected });
+      expect(() => validateBasketCreditConversionReceipt(minedReceipt([converted, repaid, valid, extra]), quote))
+        .toThrow("unexpected constituent principal change");
+    }
   });
 
   it("checks the exact next extension maturity in the corresponding loan event", async () => {
@@ -348,9 +436,9 @@ describe("credit settlement verification", () => {
     const payment = eventLog(solidityAbi as Abi, "LoanExtendedWithQuote", { ...settlementArgs, payer: borrower, quoteAmount: 205n });
     const maturity = 220;
     expect(validateBasketCreditConversionReceipt(minedReceipt([payment,
-      eventLog(staticsWalletCreditAbi, "LoanExtended", { loanId, maturity })]), quote))
+      eventLog(staticsWalletCreditAbi, "LoanExtended", { loanId, basketId, borrower, maturity })]), quote))
       .toEqual({ loanId, quoteAmount: 205n, maturity: 220n });
     expect(() => validateBasketCreditConversionReceipt(minedReceipt([payment,
-      eventLog(staticsWalletCreditAbi, "LoanExtended", { loanId, maturity: 290 })]), quote)).toThrow("extension event");
+      eventLog(staticsWalletCreditAbi, "LoanExtended", { loanId, basketId, borrower, maturity: 290 })]), quote)).toThrow("extension event");
   });
 });

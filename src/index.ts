@@ -17,12 +17,13 @@ import { staticsRangeGaugeAbi } from "./range-gauges.js";
 import { staticsGaugeIncentivesAbi } from "./gauge-incentives.js";
 import { staticsMarketTapeAbi, staticsSwapCallbackAbi } from "./market-tape.js";
 import { staticsPositionMarketAbi } from "./position-market.js";
+import { staticsBasketCreditConversionAbi } from "./basket-credit-conversion.js";
 import { staticsBasketDistributorAbi } from "./basket-conversion.js";
 import { packBasketAmounts } from "./packed-basket-amounts.js";
 import { staticsPoolCreatorAbi } from "./pool-creators.js";
 import {
   staticsBasketHolderRewardsAbi, staticsBasketSettlementAbi, staticsBasketWalletTokenAbi, staticsWalletCreditAbi,
-  type LiquidityParams,
+  type BorrowQuote, type LiquidityParams,
 } from "./basket-wallet.js";
 
 export { robinhoodChain } from "./generated/robinhoodChain.js";
@@ -762,39 +763,10 @@ export type RedeemQuoteLeg = {
   amountOut: bigint;
 };
 
-export type BorrowQuote = {
-  feeShares: bigint;
-  collateralShares: bigint;
-  debtShares: bigint;
-  penaltyShares: bigint;
-  principals: readonly { asset: Address; amount: bigint }[];
-};
-
-export type LoanSnapshot = {
-  borrower: Address;
-  basketId: bigint;
-  collateralShares: bigint;
-  feeShares: bigint;
-  debtShares: bigint;
-  penaltyShares: bigint;
-  maturity: bigint;
-  assets: readonly Address[];
-  principals: readonly bigint[];
-};
-
 export type PositionPortfolioCounts = {
   globalRewardAssetCount: bigint;
   riskSeriesCount: bigint;
   morphoMarketCount: bigint;
-};
-
-export type RecoveryQuote = {
-  recoverableAt: bigint;
-  burnShares: bigint;
-  unlockedShares: bigint;
-  assets: readonly Address[];
-  callerAmounts: readonly bigint[];
-  protocolAmounts: readonly bigint[];
 };
 
 export type EffectiveCanonicalFees = {
@@ -1178,72 +1150,19 @@ export function quoteRedeem(snapshot: BasketSnapshot, shares: bigint): readonly 
   });
 }
 
-export function quoteBorrow(snapshot: BasketSnapshot, sharesIn: bigint): BorrowQuote {
-  if (sharesIn <= 0n) throw new Error("shares must be positive");
-  if (snapshot.ltvBps > MAX_LTV_BPS) throw new Error("LTV exceeds protocol maximum");
-  const feeShares = mulDivUp(sharesIn, snapshot.originationFeeBps, BPS);
-  if (feeShares >= sharesIn) throw new Error("fee consumes shares");
-  const collateralShares = sharesIn - feeShares;
-  const debtShares = mulDivUp(collateralShares, snapshot.ltvBps, BPS);
-  const penaltyShares = mulDivUp(debtShares, snapshot.recoveryPenaltyBps, BPS);
-  if (debtShares + penaltyShares > collateralShares) {
-    throw new Error("debt and recovery penalty exceed collateral");
-  }
-  const principals = snapshot.constituents.map(({ asset, bundleAmount }) => ({
-    asset,
-    amount: mulDivDown(bundleAmount, debtShares, SHARE_SCALE),
-  }));
-  if (!principals.some(({ amount }) => amount !== 0n)) throw new Error("zero principal");
-  return { feeShares, collateralShares, debtShares, penaltyShares, principals };
-}
-
-export function quoteRecovery(snapshot: BasketSnapshot, loan: LoanSnapshot): RecoveryQuote {
-  if (loan.basketId !== snapshot.basketId) throw new Error("loan and basket do not match");
-  if (loan.assets.length !== snapshot.constituents.length || loan.principals.length !== loan.assets.length) {
-    throw new Error("loan constituent lengths do not match");
-  }
-  const burnShares = loan.debtShares + loan.penaltyShares;
-  if (burnShares > loan.collateralShares || burnShares > snapshot.totalSupply) {
-    throw new Error("invalid recovery shares");
-  }
-  const callerAmounts: bigint[] = [];
-  const protocolAmounts: bigint[] = [];
-  for (let index = 0; index < snapshot.constituents.length; index += 1) {
-    const constituent = snapshot.constituents[index]!;
-    if (loan.assets[index]?.toLowerCase() !== constituent.asset.toLowerCase()) {
-      throw new Error("loan constituent order does not match");
-    }
-    const backingRemoved =
-      backingAtSupply(constituent.bundleAmount, snapshot.totalSupply)
-      - backingAtSupply(constituent.bundleAmount, snapshot.totalSupply - burnShares);
-    const principal = loan.principals[index]!;
-    if (principal > backingRemoved) throw new Error("principal exceeds recovered backing");
-    const penaltyAmount = backingRemoved - principal;
-    const callerAmount = mulDivDown(penaltyAmount, RECOVERY_CALLER_SHARE_BPS, BPS);
-    callerAmounts.push(callerAmount);
-    protocolAmounts.push(penaltyAmount - callerAmount);
-  }
-  return {
-    recoverableAt: loan.maturity + LOAN_RECOVERY_GRACE_PERIOD,
-    burnShares,
-    unlockedShares: loan.collateralShares - burnShares,
-    assets: loan.assets,
-    callerAmounts,
-    protocolAmounts,
-  };
-}
-
 export function quoteBorrowAndProvideLiquidity(
   snapshot: BasketSnapshot,
-  sharesIn: bigint,
+  borrow: BorrowQuote,
   poolInputs: readonly CanonicalLiquidityInput[],
   maxInputSlippageBps = 0n,
 ): CombinedLiquidityQuote {
   if (poolInputs.length !== snapshot.constituents.length) throw new Error("one pool per constituent is required");
   if (maxInputSlippageBps < 0n || maxInputSlippageBps > BPS) throw new Error("invalid input slippage");
 
-  const borrow = quoteBorrow(snapshot, sharesIn);
-  if (borrow.feeShares > snapshot.totalSupply) throw new Error("origination fee exceeds current supply");
+  if (borrow.net.length !== snapshot.constituents.length || borrow.assets.length !== snapshot.constituents.length ||
+      snapshot.constituents.some(({ asset }, index) => asset.toLowerCase() !== borrow.assets[index].toLowerCase())) {
+    throw new Error("credit quote does not match the basket constituents");
+  }
   const seen = new Set<string>();
   const quotedPools = poolInputs.map((input) => {
     const assetKey = input.asset.toLowerCase();
@@ -1276,7 +1195,7 @@ export function quoteBorrowAndProvideLiquidity(
   });
 
   const basketSharesMinted = quotedPools.reduce((total, pool) => total + pool.basketAmount, 0n);
-  const mintInputs = quoteMint({ ...snapshot, totalSupply: snapshot.totalSupply - borrow.feeShares }, basketSharesMinted);
+  const mintInputs = quoteMint(snapshot, basketSharesMinted);
   const poolAssetAmounts = snapshot.constituents.map(({ asset }) => ({
     asset,
     amount: quotedPools.find((pool) => pool.input.asset.toLowerCase() === asset.toLowerCase())?.assetAmount ?? 0n,
@@ -1284,10 +1203,10 @@ export function quoteBorrowAndProvideLiquidity(
   const totalPrincipalRequirements = snapshot.constituents.map(({ asset }, index) => {
     const mintAmount = mintInputs[index]?.amountIn ?? 0n;
     const poolAmount = poolAssetAmounts[index]?.amount ?? 0n;
-    const principal = borrow.principals[index]?.amount ?? 0n;
+    const available = borrow.net[index];
     const amount = mintAmount + poolAmount;
-    if (amount > principal) throw new Error(`insufficient borrowed principal for ${asset}`);
-    return { asset, amount, refund: principal - amount };
+    if (amount > available) throw new Error(`insufficient net borrowed proceeds for ${asset}`);
+    return { asset, amount, refund: available - amount };
   });
   const cap = (amount: bigint) => mulDivUp(amount, BPS + maxInputSlippageBps, BPS);
   const pools = quotedPools.map(({ input, amount0, amount1 }): LiquidityParams => ({
@@ -1303,16 +1222,6 @@ export function quoteBorrowAndProvideLiquidity(
   return { borrow, basketSharesMinted, mintInputs, poolAssetAmounts, totalPrincipalRequirements, pools };
 }
 
-export function quoteExtension(
-  snapshot: BasketSnapshot,
-  principals: readonly { asset: Address; amount: bigint }[],
-): readonly { asset: Address; amount: bigint }[] {
-  return principals.map(({ asset, amount }) => ({
-    asset,
-    amount: mulDivUp(amount, snapshot.extensionFeeBps, BPS),
-  }));
-}
-
 export function allowsExposureIncrease(status: BasketStatus): boolean {
   return status === BasketStatus.Active;
 }
@@ -1326,6 +1235,7 @@ export const staticsAbi = [
   ...staticsAggregatedBatchRewardsAbi,
   ...staticsBasketDistributorAbi,
   ...staticsWalletCreditAbi,
+  ...staticsBasketCreditConversionAbi,
   ...staticsBasketHolderRewardsAbi,
   ...staticsBasketSettlementAbi,
   ...parseAbi([
@@ -1986,13 +1896,24 @@ export type StaticsPositionEventArgs<Name extends StaticsPositionEventName> =
 export type StaticsLendingEventName =
   | "BasketCreditFeeAllocationSet"
   | "BasketCreditFeeDistributed"
-  | "LoanOriginated"
+  | "LoanDrawn"
+  | "LoanPrincipalChanged"
+  | "LoanClosed"
+  | "LoanOffset"
+  | "WalletCreditLockChanged"
+  | "ReleasedBackingChanged"
+  | "ReleasedBackingClaimed"
   | "LoanRepaid"
   | "LoanExtended"
   | "LoanExtensionFeePaid"
   | "LoanImpairedPrincipalWrittenOff"
   | "LoanRecovered"
-  | "RecoveryPenaltyDistributed";
+  | "RecoveryPenaltyDistributed"
+  | "BorrowedLiquidityPositionMinted"
+  | "BorrowedLiquidityProvided"
+  | "LoanBorrowedToQuote"
+  | "LoanRepaidWithQuote"
+  | "LoanExtendedWithQuote";
 
 export type StaticsLendingEventArgs<Name extends StaticsLendingEventName> =
   ContractEventArgs<typeof staticsAbi, Name>;

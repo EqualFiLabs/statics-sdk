@@ -47,7 +47,8 @@ describe("packed basket amount calldata", () => {
     expect(buildMintCall(7n, 128n, receiver, amounts)).toBe("0x5ca5933a" + head + tail);
     expect(buildRedeemCall(7n, 128n, receiver, amounts)).toBe("0x32bc3464" + head + tail);
     expect(buildRedeemImpairedCall(7n, 128n, receiver, amounts)).toBe("0x73e11373" + head + tail);
-    expect(buildExtendCall(23n, amounts)).toBe("0x406c62bc" + word(23n) + word(64n) + tail);
+    const creditAssets = amounts.map((_, index) => `0x${(index + 1).toString(16).padStart(40, "0")}` as const);
+    expect(buildExtendCall(23n, creditAssets, amounts.map((amount, index) => ({ asset: creditAssets[index], amount })))).toBe("0x406c62bc" + word(23n) + word(64n) + tail);
 
     for (const abi of [staticsBasketErrorAbi, staticsLendingErrorAbi]) {
       expect(decodeErrorResult({ abi, data: "0x61fd54f7" }).errorName).toBe("InvalidPackedAmounts");

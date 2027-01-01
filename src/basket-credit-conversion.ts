@@ -2,13 +2,18 @@ import {
   decodeFunctionResult, encodeFunctionData, erc20Abi, isAddress, parseAbi, parseAbiParameters, parseEventLogs,
   zeroAddress, zeroHash, type Address, type Hex, type PublicClient, type TransactionReceipt,
 } from "viem";
-import { InsufficientBasketConversionSharesError, staticsBasketConversionHookAbi } from "./basket-conversion.js";
+import { staticsBasketConversionHookAbi } from "./basket-conversion.js";
 import {
   buildQuotedRequest, copyRoutes, hashBasketConversionRoutes, loadConversionMarket, quoteConversionLegs,
-  readWalletShares, requestParameter, requireSupportedRouteCurrencies, same, uint, validateConstituentRoutes,
+  requestParameter, requireSupportedRouteCurrencies, same, uint, validateConstituentRoutes,
   validateConversionRequest, validateSlippage, type BasketConversionRequest, type BasketConversionRoute,
 } from "./basket-conversion-shared.js";
-import { staticsLendingErrorAbi, staticsWalletCreditAbi } from "./basket-wallet.js";
+import {
+  basketCreditDrawParameter, orderBasketCreditAmounts, packBasketCreditAmounts, packBasketCreditDraw,
+  quoteBorrow, quoteExtension, readWalletLoan, staticsLendingErrorAbi, staticsWalletCreditAbi,
+  type BasketCreditAmount, type BasketCreditDraw,
+} from "./basket-wallet.js";
+import { unpackBasketAmounts } from "./packed-basket-amounts.js";
 import { robinhoodChain } from "./generated/robinhoodChain.js";
 
 export type BasketCreditConversionOperation = "borrow" | "repay" | "extend";
@@ -16,7 +21,7 @@ export type BasketCreditConversionOperation = "borrow" | "repay" | "extend";
 const creditRequest = { ...requestParameter, name: "request" } as const;
 const creditSale = {
   type: "function", name: "borrowToQuote", stateMutability: "nonpayable",
-  inputs: [...parseAbiParameters("bytes32 poolId,uint256 sharesIn"), creditRequest],
+  inputs: [...parseAbiParameters("bytes32 poolId"), basketCreditDrawParameter, creditRequest],
   outputs: parseAbiParameters("uint256 loanId,uint256 quoteOut"),
 } as const;
 const creditPayment = {
@@ -31,7 +36,8 @@ const creditEvents = parseAbi([
 ]);
 export const staticsBasketCreditConversionAbi = [
   creditSale,
-  { ...creditPayment, name: "repayWithQuote" },
+  { ...creditPayment, name: "repayWithQuote",
+    inputs: [...parseAbiParameters("bytes32 poolId,uint256 loanId,bytes amounts"), creditRequest] },
   { ...creditPayment, name: "extendWithQuote" },
   ...creditEvents,
 ] as const;
@@ -58,29 +64,46 @@ const action = { borrow: 1n << 1n, extend: 1n << 2n } as const;
 const maximumMaturity = (1n << 40n) - 1n;
 const creditFunction = { borrow: "borrowToQuote", repay: "repayWithQuote", extend: "extendWithQuote" } as const;
 
-function validateShares(sharesIn: bigint): void {
-  uint(sharesIn, "shares");
-  if (sharesIn === 0n) throw new Error("invalid shares");
+function validateSelectiveRequest(request: BasketConversionRequest, selected: readonly bigint[]): void {
+  validateConversionRequest(request, true);
+  const limits = unpackBasketAmounts(request.routeLimits, selected.length);
+  for (const [index, amount] of selected.entries()) {
+    const route = request.routes[index];
+    if (amount === 0n && (limits[index] !== 0n || (route && route.currencies.length !== 0))) {
+      throw new Error("skipped credit legs require zero limits and empty inline routes");
+    }
+    if (amount !== 0n && route && route.currencies.length === 0) {
+      throw new Error("selected credit legs require a route");
+    }
+  }
 }
 
-function buildCreditCall(operation: BasketCreditConversionOperation, poolId: Hex, amount: bigint, request: BasketConversionRequest): Hex {
-  if (operation === "borrow") validateShares(amount);
-  else uint(amount, "loan ID");
-  validateConversionRequest(request, operation === "repay");
-  return encodeFunctionData({ abi: staticsBasketCreditConversionAbi, functionName: creditFunction[operation],
-    args: [poolId, amount, request] });
+export function buildBorrowToQuoteCall(
+  poolId: Hex, assets: readonly Address[], draw: BasketCreditDraw, request: BasketConversionRequest,
+): Hex {
+  const packed = packBasketCreditDraw(assets, draw);
+  validateSelectiveRequest(request, unpackBasketAmounts(packed.gross, assets.length));
+  return encodeFunctionData({
+    abi: staticsBasketCreditConversionAbi, functionName: "borrowToQuote", args: [poolId, packed, request],
+  });
 }
 
-export function buildBorrowToQuoteCall(poolId: Hex, sharesIn: bigint, request: BasketConversionRequest): Hex {
-  return buildCreditCall("borrow", poolId, sharesIn, request);
-}
-
-export function buildRepayWithQuoteCall(poolId: Hex, loanId: bigint, request: BasketConversionRequest): Hex {
-  return buildCreditCall("repay", poolId, loanId, request);
+export function buildRepayWithQuoteCall(
+  poolId: Hex, loanId: bigint, assets: readonly Address[], amounts: readonly BasketCreditAmount[],
+  request: BasketConversionRequest,
+): Hex {
+  const packed = packBasketCreditAmounts(assets, amounts);
+  validateSelectiveRequest(request, unpackBasketAmounts(packed, assets.length));
+  return encodeFunctionData({
+    abi: staticsBasketCreditConversionAbi, functionName: "repayWithQuote", args: [poolId, loanId, packed, request],
+  });
 }
 
 export function buildExtendWithQuoteCall(poolId: Hex, loanId: bigint, request: BasketConversionRequest): Hex {
-  return buildCreditCall("extend", poolId, loanId, request);
+  validateConversionRequest(request, true);
+  return encodeFunctionData({
+    abi: staticsBasketCreditConversionAbi, functionName: "extendWithQuote", args: [poolId, loanId, request],
+  });
 }
 
 export type BasketCreditConversionQuoteOptions = Readonly<{
@@ -98,8 +121,8 @@ export type BasketCreditConversionQuoteOptions = Readonly<{
   /** For preset quotes, optionally require the onchain preset to match a reviewed commitment. */
   expectedPresetHash?: Hex;
 } & (
-  | { operation: "borrow"; sharesIn: bigint }
-  | { operation: "repay"; loanId: bigint }
+  | { operation: "borrow"; draw: BasketCreditDraw }
+  | { operation: "repay"; loanId: bigint; amounts: readonly BasketCreditAmount[] }
   | { operation: "extend"; loanId: bigint }
 )>;
 
@@ -115,8 +138,11 @@ function validateQuoteOptions(options: BasketCreditConversionQuoteOptions): void
   }
   validateSlippage(options.slippageBps);
   uint(options.basketId, "basket ID");
-  if (options.operation === "borrow") validateShares(options.sharesIn);
-  else uint(options.loanId, "loan ID");
+  if (options.operation === "borrow") {
+    if (options.draw.basketId !== options.basketId) throw new Error("draw does not match the conversion market basket");
+  } else {
+    uint(options.loanId, "loan ID");
+  }
 }
 
 function requireConstituentOrder(actual: readonly Address[], expected: readonly Address[]): void {
@@ -136,40 +162,48 @@ async function loadCreditTerms(
     if ((paused & action[operation]) !== 0n) throw new Error(`credit ${operation} paused`);
   }
   if (operation === "borrow") {
-    const { sharesIn } = options;
-    const [borrowQuote, walletShares] = await Promise.all([
-      client.readContract({ address: diamond, abi: staticsWalletCreditAbi, functionName: "quoteBorrow",
-        args: [basketId, sharesIn], blockNumber }),
-      readWalletShares(client, basket.token, payer, blockNumber),
+    const { draw } = options;
+    const [borrowQuote, walletBalance] = await Promise.all([
+      quoteBorrow(client, diamond, payer, basket.assets, draw, blockNumber),
+      client.readContract({ address: basket.token, abi: erc20Abi, functionName: "balanceOf", args: [payer], blockNumber }),
     ]);
-    if (walletShares.spendable < sharesIn) {
-      throw new InsufficientBasketConversionSharesError(sharesIn, walletShares.spendable, walletShares.locked);
+    if (draw.increase && timestamp >= BigInt(borrowQuote.maturity)) throw new Error("loan expired");
+    if (borrowQuote.resultingLockedShares > walletBalance) throw new Error("insufficient wallet shares for the resulting credit lock");
+    if (borrowQuote.resultingLockedShares > draw.maxLockedShares) throw new Error("resulting credit lock exceeds the authorized maximum");
+    const caps = orderBasketCreditAmounts(basket.assets, draw.maxReleasedBackingUsed ?? []);
+    if (borrowQuote.releasedBackingUsed.length !== caps.length ||
+        borrowQuote.releasedBackingUsed.some((amount, index) => amount > caps[index])) {
+      throw new Error("released backing use exceeds the authorized maximum");
     }
-    requireConstituentOrder(borrowQuote.assets, basket.assets);
-    return { operation, sharesIn, borrowQuote, walletShares, borrower: payer, amounts: borrowQuote.principals };
+    return { operation, draw, borrowQuote, walletBalance, borrower: payer, amounts: borrowQuote.net };
   }
   const { loanId } = options;
-  const loan = await client.readContract({ address: diamond, abi: staticsWalletCreditAbi, functionName: "loan",
-    args: [loanId], blockNumber });
-  if (same(loan.borrower, zeroAddress)) throw new Error("loan not found");
+  const loan = await readWalletLoan(client, diamond, loanId, blockNumber);
+  if (same(loan.borrower, zeroAddress) || loan.loanId !== loanId) throw new Error("loan not found");
   if (loan.basketId !== basketId) throw new Error("loan does not match the conversion market basket");
   requireConstituentOrder(loan.assets, basket.assets);
-  if (operation === "repay") return { operation, loanId, loan, borrower: loan.borrower, amounts: loan.principals };
+  if (operation === "repay") {
+    const amounts = orderBasketCreditAmounts(basket.assets, options.amounts);
+    if (amounts.every(amount => amount === 0n)) throw new Error("credit repayment must include a positive amount");
+    if (loan.principals.length !== amounts.length || amounts.some((amount, index) => amount > loan.principals[index])) {
+      throw new Error("credit repayment exceeds healthy principal");
+    }
+    return { operation, loanId, loan, borrower: loan.borrower, amounts };
+  }
 
   if (!same(payer, loan.borrower)) throw new Error("only the borrower can extend the loan");
   const maturity = BigInt(loan.maturity);
   if (timestamp > maturity) throw new Error("loan expired");
   const nextMaturity = maturity + BigInt(basket.loanDuration);
   if (nextMaturity > maximumMaturity) throw new Error("loan maturity overflow");
-  const [assets, amounts] = await client.readContract({ address: diamond, abi: staticsWalletCreditAbi,
-    functionName: "quoteExtension", args: [loanId], blockNumber });
+  const [assets, amounts] = await quoteExtension(client, diamond, loanId, blockNumber);
   requireConstituentOrder(assets, basket.assets);
   return { operation, loanId, loan, maturity, nextMaturity, borrower: loan.borrower, amounts };
 }
 
 async function readCreditRoutes(
   client: PublicClient, options: BasketCreditConversionQuoteOptions,
-  context: Awaited<ReturnType<typeof loadConversionMarket>>, impaired: readonly boolean[],
+  context: Awaited<ReturnType<typeof loadConversionMarket>>, impaired: readonly boolean[], selected: readonly boolean[],
   callerRoutes: readonly BasketConversionRoute[] | undefined,
 ) {
   const { blockNumber, basket, configuration, market } = context;
@@ -178,20 +212,28 @@ async function readCreditRoutes(
   const routes = callerRoutes ?? copyRoutes(await client.readContract({ address: configuration.hook,
     abi: staticsBasketConversionHookAbi, functionName: "preset", args: [poolId, buying], blockNumber }));
   if (!callerRoutes && routes.length === 0) throw new Error("missing credit conversion preset routes");
-  validateConstituentRoutes(routes, basket.assets, market.quote, configuration.hook, impaired);
+  validateConstituentRoutes(routes, basket.assets, market.quote, configuration.hook, impaired, selected);
   const expectedPresetHash = callerRoutes ? zeroHash : hashBasketConversionRoutes(routes);
   if (options.expectedPresetHash !== undefined && expectedPresetHash !== options.expectedPresetHash.toLowerCase()) {
     throw new Error("credit conversion preset changed");
   }
-  await requireSupportedRouteCurrencies(client, diamond, routes.filter((_, index) => !impaired[index]), blockNumber);
-  const requestRoutes = callerRoutes
-    ? routes.map((route, index) => impaired[index] ? { currencies: [], pools: [], hookData: [] } : route)
-    : routes;
-  return { routes: requestRoutes, expectedPresetHash };
+  await requireSupportedRouteCurrencies(client, diamond, routes.filter((_, index) => selected[index]), blockNumber);
+  const activeRoutes = routes.map((route, index) => selected[index] ? route : { currencies: [], pools: [], hookData: [] });
+  return { routes: activeRoutes, expectedPresetHash };
 }
 
 /** Estimate the USDG receipt or cost at one block. Simulate the exact prepared call before submission. */
-export async function quoteBasketCreditConversion(client: PublicClient, options: BasketCreditConversionQuoteOptions) {
+export async function quoteBasketCreditConversion(client: PublicClient, input: BasketCreditConversionQuoteOptions) {
+  const options = { ...input };
+  if (options.operation === "borrow") {
+    options.draw = {
+      ...options.draw,
+      gross: options.draw.gross.map(entry => ({ ...entry })),
+      maxReleasedBackingUsed: options.draw.maxReleasedBackingUsed?.map(entry => ({ ...entry })),
+    };
+  } else if (options.operation === "repay") {
+    options.amounts = options.amounts.map(entry => ({ ...entry }));
+  }
   const { chainId, diamond, quoter, payer, poolId, basketId, operation, slippageBps } = options;
   validateQuoteOptions(options);
   const callerRoutes = options.routes === undefined ? undefined : copyRoutes(options.routes);
@@ -209,13 +251,25 @@ export async function quoteBasketCreditConversion(client: PublicClient, options:
   if (operation !== "repay" && impaired.some(Boolean)) throw new Error("credit conversion requires a healthy basket");
   const { amounts: creditAmounts, ...terms } = credit;
   if (creditAmounts.length !== basket.assets.length) throw new Error("incomplete credit constituent amounts");
-  const amounts = creditAmounts.map((amount, index) => impaired[index] ? 0n : amount);
-  const { routes, expectedPresetHash } = await readCreditRoutes(client, options, context, impaired, callerRoutes);
+  if (creditAmounts.some((amount, index) => amount !== 0n && impaired[index])) {
+    throw new Error("credit conversion selects an impaired asset");
+  }
+  const amounts = creditAmounts;
+  const selected = amounts.map(amount => amount !== 0n);
+  const { routes, expectedPresetHash } = await readCreditRoutes(client, options, context, impaired, selected, callerRoutes);
   const mode = buying ? "buy" : "sell";
   const legs = await quoteConversionLegs(client, quoter, mode, routes, amounts, blockNumber);
-  const { total, request, quoteLimits } = buildQuotedRequest(routes, legs, mode, slippageBps, timestamp, expectedPresetHash, buying);
-  const boundedRequest = credit.operation === "extend" && credit.maturity < request.deadline
-    ? { ...request, deadline: credit.maturity } : request;
+  const { total, request, quoteLimits } = buildQuotedRequest(
+    routes, legs, mode, slippageBps, timestamp, expectedPresetHash, operation === "extend",
+  );
+  const maturity = credit.operation === "extend" ? credit.maturity
+    : credit.operation === "borrow" && credit.draw.increase ? BigInt(credit.borrowQuote.maturity) - 1n : undefined;
+  const boundedRequest = maturity !== undefined && maturity < request.deadline ? { ...request, deadline: maturity } : request;
+  const data = options.operation === "borrow"
+    ? buildBorrowToQuoteCall(poolId, basket.assets, options.draw, boundedRequest)
+    : options.operation === "repay"
+      ? buildRepayWithQuoteCall(poolId, options.loanId, basket.assets, options.amounts, boundedRequest)
+      : buildExtendWithQuoteCall(poolId, options.loanId, boundedRequest);
   const approval = buying && boundedRequest.limit !== 0n
     ? await readCreditApproval(client, payer, quoteToken, zap, boundedRequest.limit, blockNumber) : undefined;
 
@@ -224,8 +278,7 @@ export async function quoteBasketCreditConversion(client: PublicClient, options:
     chainId, blockNumber, timestamp, poolId, basketId, basketToken, quoteToken, payer, zap,
     quoteAmount: total,
     request: boundedRequest,
-    transaction: { to: diamond, data: buildCreditCall(credit.operation, poolId,
-      credit.operation === "borrow" ? credit.sharesIn : credit.loanId, boundedRequest) },
+    transaction: { to: diamond, data },
     approval,
     constituents: basket.assets.map((asset, index) => ({
       asset, amount: amounts[index], impaired: impaired[index], quoteAmount: legs[index], quoteLimit: quoteLimits[index],
@@ -267,6 +320,9 @@ export function decodeBasketCreditConversionSimulationResult(data: Hex | undefin
     functionName: creditFunction[quote.operation], data });
   const [loanId, quoteAmount] = typeof result === "bigint" ? [undefined, result] : result;
   validateQuoteSettlement(quote, quoteAmount);
+  if (quote.operation === "borrow" && quote.draw.increase && loanId !== quote.draw.loanId) {
+    throw new Error("credit increase returned an unexpected loan ID");
+  }
   return { loanId: loanId ?? (quote.operation === "borrow" ? undefined : quote.loanId), quoteAmount };
 }
 
@@ -282,29 +338,45 @@ export function validateBasketCreditConversionReceipt(
   const settlements = parseEventLogs({ abi: creditEvents, logs }).filter(({ eventName, args }) =>
     eventName === settlementEvent[quote.operation] && args.poolId.toLowerCase() === quote.poolId.toLowerCase() &&
     same(args.quote, quote.quoteToken) && same("borrower" in args ? args.borrower : args.payer, quote.payer) &&
-    (quote.operation === "borrow" || args.loanId === quote.loanId));
+    (quote.operation === "borrow" ? !quote.draw.increase || args.loanId === quote.draw.loanId : args.loanId === quote.loanId));
   if (settlements.length !== 1) throw new Error("missing or ambiguous credit conversion settlement event");
   const { loanId, quoteAmount } = settlements[0].args;
   validateQuoteSettlement(quote, quoteAmount);
 
+  if (quote.operation !== "extend") {
+    const changes = parseEventLogs({ abi: staticsWalletCreditAbi, logs, eventName: "LoanPrincipalChanged" })
+      .filter(({ args }) => args.loanId === loanId && args.basketId === quote.basketId && same(args.borrower, quote.borrower));
+    const expectedChanges = new Map<string, bigint>();
+    for (const [index, { asset, amount }] of quote.constituents.entries()) {
+      const expected = quote.operation === "borrow" ? quote.borrowQuote.gross[index] : -amount;
+      if (expected !== 0n) expectedChanges.set(asset.toLowerCase(), expected);
+    }
+    for (const { args } of changes) {
+      const asset = args.asset.toLowerCase();
+      if (expectedChanges.get(asset) !== args.principal - args.previousPrincipal) {
+        throw new Error("credit receipt has an unexpected constituent principal change");
+      }
+      expectedChanges.delete(asset);
+    }
+    if (expectedChanges.size !== 0) throw new Error("credit receipt is missing a constituent principal change");
+  }
   if (quote.operation === "borrow") {
-    const { feeShares, collateralShares, debtShares, penaltyShares } = quote.borrowQuote;
-    const events = parseEventLogs({ abi: staticsWalletCreditAbi, logs, eventName: "LoanOriginated" })
+    const events = parseEventLogs({ abi: staticsWalletCreditAbi, logs, eventName: "LoanDrawn" })
       .filter(({ args }) => args.loanId === loanId && args.basketId === quote.basketId &&
-        same(args.borrower, quote.borrower) && same(args.receiver, quote.payer) && args.sharesIn === quote.sharesIn &&
-        args.feeShares === feeShares && args.collateralShares === collateralShares && args.debtShares === debtShares &&
-        args.penaltyShares === penaltyShares);
-    if (events.length !== 1) throw new Error("missing or ambiguous loan origination event");
+        same(args.borrower, quote.borrower) && same(args.receiver, quote.payer) && args.increase === quote.draw.increase);
+    if (events.length !== 1) throw new Error("missing or ambiguous loan draw event");
     return { loanId, quoteAmount, maturity: BigInt(events[0].args.maturity) };
   }
   if (quote.operation === "extend") {
     const events = parseEventLogs({ abi: staticsWalletCreditAbi, logs, eventName: "LoanExtended" })
-      .filter(({ args }) => args.loanId === loanId && BigInt(args.maturity) === quote.nextMaturity);
+      .filter(({ args }) => args.loanId === loanId && args.basketId === quote.basketId &&
+        same(args.borrower, quote.borrower) && BigInt(args.maturity) === quote.nextMaturity);
     if (events.length !== 1) throw new Error("missing or ambiguous loan extension event");
     return { loanId, quoteAmount, maturity: BigInt(events[0].args.maturity) };
   }
   const events = parseEventLogs({ abi: staticsWalletCreditAbi, logs, eventName: "LoanRepaid" })
-    .filter(({ args }) => args.loanId === loanId && same(args.borrower, quote.borrower) && same(args.payer, quote.payer));
+    .filter(({ args }) => args.loanId === loanId && args.basketId === quote.basketId &&
+      same(args.borrower, quote.borrower) && same(args.payer, quote.payer));
   if (events.length !== 1) throw new Error("missing or ambiguous loan repayment event");
   return { loanId, quoteAmount };
 }
