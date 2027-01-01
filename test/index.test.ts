@@ -186,10 +186,7 @@ import {
   POSITION_PORTFOLIO_MAX_PAGE_SIZE,
   Q128,
   Q96,
-  quoteBorrow,
   quoteBorrowAndProvideLiquidity,
-  quoteRecovery,
-  quoteExtension,
   quoteExactInputHookFee,
   quoteExactOutputHookFee,
   quoteMint,
@@ -541,42 +538,6 @@ describe("Statics static basket quotes", () => {
     expect(quote[0]?.baseAmount).toBe(20n * 10n ** 18n);
     expect(quote[0]?.feeAmount).toBe(10n ** 17n);
     expect(quote[0]?.amountOut).toBe(19_900_000_000_000_000_000n);
-  });
-
-  it("applies origination fees and the basket LTV to proportional principal", () => {
-    const quote = quoteBorrow(snapshot, 5n * 10n ** 18n);
-    expect(quote.feeShares).toBe(5n * 10n ** 16n);
-    expect(quote.collateralShares).toBe(4_950_000_000_000_000_000n);
-    expect(quote.debtShares).toBe(4_702_500_000_000_000_000n);
-    expect(quote.penaltyShares).toBe(235_125_000_000_000_000n);
-    expect(quote.principals[0]?.amount).toBe(9_405_000_000_000_000_000n);
-  });
-
-  it("quotes proportional recovery and unlocks collateral beyond debt plus penalty", () => {
-    const borrow = quoteBorrow(snapshot, 5n * 10n ** 18n);
-    const recovery = quoteRecovery(snapshot, {
-      borrower: receiver,
-      basketId: snapshot.basketId,
-      collateralShares: borrow.collateralShares,
-      feeShares: borrow.feeShares,
-      debtShares: borrow.debtShares,
-      penaltyShares: borrow.penaltyShares,
-      maturity: 10_000n,
-      assets: borrow.principals.map(({ asset }) => asset),
-      principals: borrow.principals.map(({ amount }) => amount),
-    });
-    expect(recovery.recoverableAt).toBe(13_600n);
-    expect(recovery.burnShares).toBe(4_937_625_000_000_000_000n);
-    expect(recovery.unlockedShares).toBe(12_375_000_000_000_000n);
-    expect(recovery.callerAmounts[0]).toBe(94_050_000_000_000_000n);
-    expect(recovery.protocolAmounts[0]).toBe(376_200_000_000_000_000n);
-  });
-
-  it("quotes extension fees from stored underlying principals", () => {
-    const principals = quoteBorrow(snapshot, 5n * 10n ** 18n).principals;
-    const fees = quoteExtension(snapshot, principals);
-    expect(fees[0]).toEqual({ asset: assetA, amount: 23_512_500_000_000_000n });
-    expect(fees[1]).toEqual({ asset: assetB, amount: 58_781_250_000_000_000n });
   });
 
   it("routes only constituent tokens during mint preparation", async () => {
@@ -1127,7 +1088,13 @@ describe("Statics static basket quotes", () => {
       mintFeeTiers: [{ minActionShares: 0n, feeShares: 2n * 10n ** 17n }],
       constituents: [{ asset: assetA, bundleAmount: 1n * 10n ** 18n, vaultBalance: 100n * 10n ** 18n }],
     };
-    const quote = quoteBorrowAndProvideLiquidity(oneAssetSnapshot, 20n * 10n ** 18n, [{
+    const draw = { basketId: 4n, increase: false as const, gross: [{ asset: assetA, amount: 19n * 10n ** 18n }],
+      maxLockedShares: 20n * 10n ** 18n };
+    const borrow = { assets: [assetA], gross: [19n * 10n ** 18n], fees: [190_000_000_000_000_000n],
+      net: [18_810_000_000_000_000_000n], principals: [19n * 10n ** 18n], maturity: 7_200,
+      creditIncrement: 1n, currentLockedShares: 0n, resultingLockedShares: 20n * 10n ** 18n,
+      releasedBackingUsed: [0n], recoveryBurnShares: 20n * 10n ** 18n, maxRecoveryBurnShares: 20n * 10n ** 18n };
+    const pools = [{
       asset: assetA,
       currency0: assetA,
       currency1: basketToken,
@@ -1136,8 +1103,11 @@ describe("Statics static basket quotes", () => {
       tickUpper: 887_270,
       liquidity: 5n * 10n ** 18n,
       deadline: 7_201n,
-    }]);
-    expect(quote.borrow.principals[0]?.amount).toBe(18_810_000_000_000_000_000n);
+    }];
+    const quote = quoteBorrowAndProvideLiquidity(oneAssetSnapshot, borrow, pools);
+    expect(quote.borrow.net[0]).toBe(18_810_000_000_000_000_000n);
+    expect(() => quoteBorrowAndProvideLiquidity(oneAssetSnapshot, { ...borrow, net: [10_199_999_999_999_999_999n] }, pools))
+      .toThrow("insufficient net borrowed proceeds");
     expect(quote.basketSharesMinted).toBe(5n * 10n ** 18n);
     expect(quote.totalPrincipalRequirements[0]).toEqual({
       asset: assetA,
@@ -1147,7 +1117,7 @@ describe("Statics static basket quotes", () => {
     expect(quote.pools[0]?.amount0Max).toBe(5n * 10n ** 18n);
     expect(quote.pools[0]?.amount1Max).toBe(5n * 10n ** 18n);
 
-    const data = buildBorrowAndProvideLiquidityCall(4n, 20n * 10n ** 18n, quote.pools, receiver);
+    const data = buildBorrowAndProvideLiquidityCall([assetA], draw, quote.pools, receiver);
     expect(decodeFunctionData({ abi: staticsAbi, data }).functionName).toBe("borrowAndProvideLiquidity");
   });
 
@@ -1838,11 +1808,13 @@ describe("Statics unified calldata", () => {
   });
 
   it("borrows against shares held by the wallet", () => {
-    const data = buildBorrowCall(4n, 5n * 10n ** 18n, receiver);
+    const data = buildBorrowCall([assetA, assetB], {
+      basketId: 4n, increase: false, gross: [{ asset: assetB, amount: 5n }], maxLockedShares: 25n,
+    }, receiver);
     const decoded = decodeFunctionData({ abi: staticsAbi, data });
     expect(decoded.functionName).toBe("borrow");
-    expect(data.slice(0, 10)).toBe("0xd6bda0c0");
-    expect(decoded.args).toEqual([4n, 5n * 10n ** 18n, receiver]);
+    expect(decoded.args).toEqual([{ basketId: 4n, increase: false, loanId: 0n, gross: "0x010005",
+      maxLockedShares: 25n, maxReleasedBackingUsed: "0x" }, receiver]);
   });
 
   it("exposes authoritative loan lifecycle reads, events, errors, and writes", () => {
@@ -1869,7 +1841,7 @@ describe("Statics unified calldata", () => {
       ).toBe(true);
     }
     for (const eventName of [
-      "LoanOriginated",
+      "LoanDrawn",
       "LoanRepaid",
       "LoanExtended",
       "LoanExtensionFeePaid",
@@ -1897,12 +1869,12 @@ describe("Statics unified calldata", () => {
 
     expect(LOAN_RECOVERY_GRACE_PERIOD).toBe(3_600n);
     expect(
-      decodeFunctionData({ abi: staticsAbi, data: buildRepayCall(23n) }),
-    ).toEqual({ functionName: "repay", args: [23n] });
+      decodeFunctionData({ abi: staticsAbi, data: buildRepayCall(23n, [assetA], [{ asset: assetA, amount: 3n }]) }),
+    ).toEqual({ functionName: "repay", args: [23n, "0x0103"] });
     expect(
       decodeFunctionData({
         abi: staticsAbi,
-        data: buildExtendCall(23n, [3n, 5n]),
+        data: buildExtendCall(23n, [assetA, assetB], [{ asset: assetA, amount: 3n }, { asset: assetB, amount: 5n }]),
       }),
     ).toEqual({ functionName: "extend", args: [23n, "0x010305"] });
     expect(

@@ -1,418 +1,455 @@
 [
   {
-    "type": "function",
-    "name": "borrowToQuote",
+    "anonymous": false,
     "inputs": [
       {
-        "name": "poolId",
-        "type": "bytes32",
-        "internalType": "PoolId"
-      },
-      {
-        "name": "sharesIn",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "request",
-        "type": "tuple",
-        "internalType": "struct BasketConversionRequest",
-        "components": [
-          {
-            "name": "deadline",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
-            "name": "limit",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
-            "name": "routeLimits",
-            "type": "bytes",
-            "internalType": "bytes"
-          },
-          {
-            "name": "expectedPresetHash",
-            "type": "bytes32",
-            "internalType": "bytes32"
-          },
-          {
-            "name": "routes",
-            "type": "tuple[]",
-            "internalType": "struct BasketConversionRoute[]",
-            "components": [
-              {
-                "name": "currencies",
-                "type": "address[]",
-                "internalType": "address[]"
-              },
-              {
-                "name": "pools",
-                "type": "tuple[]",
-                "internalType": "struct PoolKey[]",
-                "components": [
-                  {
-                    "name": "currency0",
-                    "type": "address",
-                    "internalType": "Currency"
-                  },
-                  {
-                    "name": "currency1",
-                    "type": "address",
-                    "internalType": "Currency"
-                  },
-                  {
-                    "name": "fee",
-                    "type": "uint24",
-                    "internalType": "uint24"
-                  },
-                  {
-                    "name": "tickSpacing",
-                    "type": "int24",
-                    "internalType": "int24"
-                  },
-                  {
-                    "name": "hooks",
-                    "type": "address",
-                    "internalType": "contract IHooks"
-                  }
-                ]
-              },
-              {
-                "name": "hookData",
-                "type": "bytes[]",
-                "internalType": "bytes[]"
-              }
-            ]
-          }
-        ]
-      }
-    ],
-    "outputs": [
-      {
-        "name": "loanId",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "quoteOut",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "extendWithQuote",
-    "inputs": [
-      {
-        "name": "poolId",
-        "type": "bytes32",
-        "internalType": "PoolId"
-      },
-      {
-        "name": "loanId",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "request",
-        "type": "tuple",
-        "internalType": "struct BasketConversionRequest",
-        "components": [
-          {
-            "name": "deadline",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
-            "name": "limit",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
-            "name": "routeLimits",
-            "type": "bytes",
-            "internalType": "bytes"
-          },
-          {
-            "name": "expectedPresetHash",
-            "type": "bytes32",
-            "internalType": "bytes32"
-          },
-          {
-            "name": "routes",
-            "type": "tuple[]",
-            "internalType": "struct BasketConversionRoute[]",
-            "components": [
-              {
-                "name": "currencies",
-                "type": "address[]",
-                "internalType": "address[]"
-              },
-              {
-                "name": "pools",
-                "type": "tuple[]",
-                "internalType": "struct PoolKey[]",
-                "components": [
-                  {
-                    "name": "currency0",
-                    "type": "address",
-                    "internalType": "Currency"
-                  },
-                  {
-                    "name": "currency1",
-                    "type": "address",
-                    "internalType": "Currency"
-                  },
-                  {
-                    "name": "fee",
-                    "type": "uint24",
-                    "internalType": "uint24"
-                  },
-                  {
-                    "name": "tickSpacing",
-                    "type": "int24",
-                    "internalType": "int24"
-                  },
-                  {
-                    "name": "hooks",
-                    "type": "address",
-                    "internalType": "contract IHooks"
-                  }
-                ]
-              },
-              {
-                "name": "hookData",
-                "type": "bytes[]",
-                "internalType": "bytes[]"
-              }
-            ]
-          }
-        ]
-      }
-    ],
-    "outputs": [
-      {
-        "name": "quoteIn",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "function",
-    "name": "repayWithQuote",
-    "inputs": [
-      {
-        "name": "poolId",
-        "type": "bytes32",
-        "internalType": "PoolId"
-      },
-      {
-        "name": "loanId",
-        "type": "uint256",
-        "internalType": "uint256"
-      },
-      {
-        "name": "request",
-        "type": "tuple",
-        "internalType": "struct BasketConversionRequest",
-        "components": [
-          {
-            "name": "deadline",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
-            "name": "limit",
-            "type": "uint256",
-            "internalType": "uint256"
-          },
-          {
-            "name": "routeLimits",
-            "type": "bytes",
-            "internalType": "bytes"
-          },
-          {
-            "name": "expectedPresetHash",
-            "type": "bytes32",
-            "internalType": "bytes32"
-          },
-          {
-            "name": "routes",
-            "type": "tuple[]",
-            "internalType": "struct BasketConversionRoute[]",
-            "components": [
-              {
-                "name": "currencies",
-                "type": "address[]",
-                "internalType": "address[]"
-              },
-              {
-                "name": "pools",
-                "type": "tuple[]",
-                "internalType": "struct PoolKey[]",
-                "components": [
-                  {
-                    "name": "currency0",
-                    "type": "address",
-                    "internalType": "Currency"
-                  },
-                  {
-                    "name": "currency1",
-                    "type": "address",
-                    "internalType": "Currency"
-                  },
-                  {
-                    "name": "fee",
-                    "type": "uint24",
-                    "internalType": "uint24"
-                  },
-                  {
-                    "name": "tickSpacing",
-                    "type": "int24",
-                    "internalType": "int24"
-                  },
-                  {
-                    "name": "hooks",
-                    "type": "address",
-                    "internalType": "contract IHooks"
-                  }
-                ]
-              },
-              {
-                "name": "hookData",
-                "type": "bytes[]",
-                "internalType": "bytes[]"
-              }
-            ]
-          }
-        ]
-      }
-    ],
-    "outputs": [
-      {
-        "name": "quoteIn",
-        "type": "uint256",
-        "internalType": "uint256"
-      }
-    ],
-    "stateMutability": "nonpayable"
-  },
-  {
-    "type": "event",
-    "name": "LoanBorrowedToQuote",
-    "inputs": [
-      {
-        "name": "loanId",
-        "type": "uint256",
         "indexed": true,
-        "internalType": "uint256"
+        "internalType": "uint256",
+        "name": "loanId",
+        "type": "uint256"
       },
       {
-        "name": "poolId",
-        "type": "bytes32",
         "indexed": true,
-        "internalType": "PoolId"
+        "internalType": "PoolId",
+        "name": "poolId",
+        "type": "bytes32"
       },
       {
+        "indexed": true,
+        "internalType": "address",
         "name": "borrower",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
+        "type": "address"
       },
       {
+        "indexed": false,
+        "internalType": "address",
         "name": "quote",
-        "type": "address",
-        "indexed": false,
-        "internalType": "address"
+        "type": "address"
       },
       {
-        "name": "quoteAmount",
-        "type": "uint256",
         "indexed": false,
-        "internalType": "uint256"
+        "internalType": "uint256",
+        "name": "quoteAmount",
+        "type": "uint256"
       }
     ],
-    "anonymous": false
+    "name": "LoanBorrowedToQuote",
+    "type": "event"
   },
   {
-    "type": "event",
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "uint256",
+        "name": "loanId",
+        "type": "uint256"
+      },
+      {
+        "indexed": true,
+        "internalType": "PoolId",
+        "name": "poolId",
+        "type": "bytes32"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "payer",
+        "type": "address"
+      },
+      {
+        "indexed": false,
+        "internalType": "address",
+        "name": "quote",
+        "type": "address"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint256",
+        "name": "quoteAmount",
+        "type": "uint256"
+      }
+    ],
     "name": "LoanExtendedWithQuote",
-    "inputs": [
-      {
-        "name": "loanId",
-        "type": "uint256",
-        "indexed": true,
-        "internalType": "uint256"
-      },
-      {
-        "name": "poolId",
-        "type": "bytes32",
-        "indexed": true,
-        "internalType": "PoolId"
-      },
-      {
-        "name": "payer",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
-      },
-      {
-        "name": "quote",
-        "type": "address",
-        "indexed": false,
-        "internalType": "address"
-      },
-      {
-        "name": "quoteAmount",
-        "type": "uint256",
-        "indexed": false,
-        "internalType": "uint256"
-      }
-    ],
-    "anonymous": false
+    "type": "event"
   },
   {
-    "type": "event",
-    "name": "LoanRepaidWithQuote",
+    "anonymous": false,
     "inputs": [
       {
+        "indexed": true,
+        "internalType": "uint256",
         "name": "loanId",
-        "type": "uint256",
-        "indexed": true,
-        "internalType": "uint256"
+        "type": "uint256"
       },
       {
+        "indexed": true,
+        "internalType": "PoolId",
         "name": "poolId",
-        "type": "bytes32",
-        "indexed": true,
-        "internalType": "PoolId"
+        "type": "bytes32"
       },
       {
+        "indexed": true,
+        "internalType": "address",
         "name": "payer",
-        "type": "address",
-        "indexed": true,
-        "internalType": "address"
+        "type": "address"
       },
       {
+        "indexed": false,
+        "internalType": "address",
         "name": "quote",
-        "type": "address",
-        "indexed": false,
-        "internalType": "address"
+        "type": "address"
       },
       {
-        "name": "quoteAmount",
-        "type": "uint256",
         "indexed": false,
-        "internalType": "uint256"
+        "internalType": "uint256",
+        "name": "quoteAmount",
+        "type": "uint256"
       }
     ],
-    "anonymous": false
+    "name": "LoanRepaidWithQuote",
+    "type": "event"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "PoolId",
+        "name": "poolId",
+        "type": "bytes32"
+      },
+      {
+        "components": [
+          {
+            "internalType": "uint256",
+            "name": "basketId",
+            "type": "uint256"
+          },
+          {
+            "internalType": "bool",
+            "name": "increase",
+            "type": "bool"
+          },
+          {
+            "internalType": "uint256",
+            "name": "loanId",
+            "type": "uint256"
+          },
+          {
+            "internalType": "bytes",
+            "name": "gross",
+            "type": "bytes"
+          },
+          {
+            "internalType": "uint256",
+            "name": "maxLockedShares",
+            "type": "uint256"
+          },
+          {
+            "internalType": "bytes",
+            "name": "maxReleasedBackingUsed",
+            "type": "bytes"
+          }
+        ],
+        "internalType": "struct IStaticsLending.Draw",
+        "name": "draw",
+        "type": "tuple"
+      },
+      {
+        "components": [
+          {
+            "internalType": "uint256",
+            "name": "deadline",
+            "type": "uint256"
+          },
+          {
+            "internalType": "uint256",
+            "name": "limit",
+            "type": "uint256"
+          },
+          {
+            "internalType": "bytes",
+            "name": "routeLimits",
+            "type": "bytes"
+          },
+          {
+            "internalType": "bytes32",
+            "name": "expectedPresetHash",
+            "type": "bytes32"
+          },
+          {
+            "components": [
+              {
+                "internalType": "address[]",
+                "name": "currencies",
+                "type": "address[]"
+              },
+              {
+                "components": [
+                  {
+                    "internalType": "Currency",
+                    "name": "currency0",
+                    "type": "address"
+                  },
+                  {
+                    "internalType": "Currency",
+                    "name": "currency1",
+                    "type": "address"
+                  },
+                  {
+                    "internalType": "uint24",
+                    "name": "fee",
+                    "type": "uint24"
+                  },
+                  {
+                    "internalType": "int24",
+                    "name": "tickSpacing",
+                    "type": "int24"
+                  },
+                  {
+                    "internalType": "contract IHooks",
+                    "name": "hooks",
+                    "type": "address"
+                  }
+                ],
+                "internalType": "struct PoolKey[]",
+                "name": "pools",
+                "type": "tuple[]"
+              },
+              {
+                "internalType": "bytes[]",
+                "name": "hookData",
+                "type": "bytes[]"
+              }
+            ],
+            "internalType": "struct BasketConversionRoute[]",
+            "name": "routes",
+            "type": "tuple[]"
+          }
+        ],
+        "internalType": "struct BasketConversionRequest",
+        "name": "request",
+        "type": "tuple"
+      }
+    ],
+    "name": "borrowToQuote",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "loanId",
+        "type": "uint256"
+      },
+      {
+        "internalType": "uint256",
+        "name": "quoteOut",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "PoolId",
+        "name": "poolId",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "uint256",
+        "name": "loanId",
+        "type": "uint256"
+      },
+      {
+        "components": [
+          {
+            "internalType": "uint256",
+            "name": "deadline",
+            "type": "uint256"
+          },
+          {
+            "internalType": "uint256",
+            "name": "limit",
+            "type": "uint256"
+          },
+          {
+            "internalType": "bytes",
+            "name": "routeLimits",
+            "type": "bytes"
+          },
+          {
+            "internalType": "bytes32",
+            "name": "expectedPresetHash",
+            "type": "bytes32"
+          },
+          {
+            "components": [
+              {
+                "internalType": "address[]",
+                "name": "currencies",
+                "type": "address[]"
+              },
+              {
+                "components": [
+                  {
+                    "internalType": "Currency",
+                    "name": "currency0",
+                    "type": "address"
+                  },
+                  {
+                    "internalType": "Currency",
+                    "name": "currency1",
+                    "type": "address"
+                  },
+                  {
+                    "internalType": "uint24",
+                    "name": "fee",
+                    "type": "uint24"
+                  },
+                  {
+                    "internalType": "int24",
+                    "name": "tickSpacing",
+                    "type": "int24"
+                  },
+                  {
+                    "internalType": "contract IHooks",
+                    "name": "hooks",
+                    "type": "address"
+                  }
+                ],
+                "internalType": "struct PoolKey[]",
+                "name": "pools",
+                "type": "tuple[]"
+              },
+              {
+                "internalType": "bytes[]",
+                "name": "hookData",
+                "type": "bytes[]"
+              }
+            ],
+            "internalType": "struct BasketConversionRoute[]",
+            "name": "routes",
+            "type": "tuple[]"
+          }
+        ],
+        "internalType": "struct BasketConversionRequest",
+        "name": "request",
+        "type": "tuple"
+      }
+    ],
+    "name": "extendWithQuote",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "quoteIn",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "PoolId",
+        "name": "poolId",
+        "type": "bytes32"
+      },
+      {
+        "internalType": "uint256",
+        "name": "loanId",
+        "type": "uint256"
+      },
+      {
+        "internalType": "bytes",
+        "name": "amounts",
+        "type": "bytes"
+      },
+      {
+        "components": [
+          {
+            "internalType": "uint256",
+            "name": "deadline",
+            "type": "uint256"
+          },
+          {
+            "internalType": "uint256",
+            "name": "limit",
+            "type": "uint256"
+          },
+          {
+            "internalType": "bytes",
+            "name": "routeLimits",
+            "type": "bytes"
+          },
+          {
+            "internalType": "bytes32",
+            "name": "expectedPresetHash",
+            "type": "bytes32"
+          },
+          {
+            "components": [
+              {
+                "internalType": "address[]",
+                "name": "currencies",
+                "type": "address[]"
+              },
+              {
+                "components": [
+                  {
+                    "internalType": "Currency",
+                    "name": "currency0",
+                    "type": "address"
+                  },
+                  {
+                    "internalType": "Currency",
+                    "name": "currency1",
+                    "type": "address"
+                  },
+                  {
+                    "internalType": "uint24",
+                    "name": "fee",
+                    "type": "uint24"
+                  },
+                  {
+                    "internalType": "int24",
+                    "name": "tickSpacing",
+                    "type": "int24"
+                  },
+                  {
+                    "internalType": "contract IHooks",
+                    "name": "hooks",
+                    "type": "address"
+                  }
+                ],
+                "internalType": "struct PoolKey[]",
+                "name": "pools",
+                "type": "tuple[]"
+              },
+              {
+                "internalType": "bytes[]",
+                "name": "hookData",
+                "type": "bytes[]"
+              }
+            ],
+            "internalType": "struct BasketConversionRoute[]",
+            "name": "routes",
+            "type": "tuple[]"
+          }
+        ],
+        "internalType": "struct BasketConversionRequest",
+        "name": "request",
+        "type": "tuple"
+      }
+    ],
+    "name": "repayWithQuote",
+    "outputs": [
+      {
+        "internalType": "uint256",
+        "name": "quoteIn",
+        "type": "uint256"
+      }
+    ],
+    "stateMutability": "nonpayable",
+    "type": "function"
   }
 ]

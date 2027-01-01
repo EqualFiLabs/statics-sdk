@@ -86,36 +86,47 @@ conversion market PoolId, basket ID, and slippage in basis points. The SDK pins
 market identity, loan terms, impairment, routes and swap quotes to one block.
 Robinhood mainnet quotes require the USDG address from the chain manifest.
 
-- `operation: "borrow"` takes `sharesIn` and prepares a Diamond call to lock
-  the payer's spendable shares and sell the principal into USDG. The borrower
-  receives the USDG. No BasketToken approval or distributor authorization is
-  needed. `borrowQuote` gives the fee, collateral, and debt shares.
+- `operation: "borrow"` takes `draw`, with selected constituent amounts,
+  `maxLockedShares` for the resulting wallet lock, and optional
+  `maxReleasedBackingUsed` per constituent. Set `draw.increase` to `true`
+  and supply `draw.loanId` to increase an existing loan. The SDK checks the
+  supplied limits against the current preview and sells only net proceeds.
+  The caller receives the USDG.
 - `operation: "extend"` takes `loanId` and prepares an exact-output purchase
-  of the constituent fees. The quote gives the current and next maturity and
-  expires by the current maturity. Only the borrower can extend.
-- `operation: "repay"` takes `loanId` and prepares an exact-output purchase of
-  the outstanding constituent principal. Any payer can repay, even after
-  maturity. The collateral goes to the original borrower.
+  of the constituent fees. The quote shows the current and next maturity.
+  Only the borrower can extend, up to and including maturity.
+- `operation: "repay"` takes `loanId` and `amounts`, an array of
+  `{ asset, amount }` entries in raw units. Use the current healthy principal
+  for full repayment. Any payer can repay, even after maturity.
+
+```ts
+const payment = await quoteBasketCreditConversion(client, {
+  chainId, diamond, quoter, payer, quote: usdg, poolId, basketId,
+  slippageBps: 100n,
+  operation: "repay",
+  loanId,
+  amounts: [{ asset: constituent, amount: 2_000n }],
+});
+```
 
 Omit `routes` to use the onchain preset for the operation's direction. Pass
-`expectedPresetHash` to confirm a reviewed preset. For inline routes, supply one
-quote-to-constituent path per asset in basket order. Every healthy path must
-avoid impaired currencies, including USDG when it is impaired. A zero-hop USDG
-constituent contributes its exact USDG amount. Repayment skips impaired legs,
-sets their bounds to zero, and allows an empty inline path at those indices.
-Repayment can use an active conversion market for an active, quarantined or
-exit-only basket with permitted routes. Borrowing and extension require an
-active, healthy basket. Direct repayment remains available when conversion is
-unavailable.
+`expectedPresetHash` to confirm a reviewed preset. For inline routes, supply
+paths in immutable basket order, leaving empty entries for skipped legs.
+Selected paths may use unselected healthy constituents as intermediates and
+must avoid impaired currencies. A selected USDG constituent uses a zero-hop
+path and contributes its exact amount. Skipped legs carry zero limits.
+Repayment can use an active market for an active, quarantined, or exit-only
+basket with permitted routes. Borrowing and extension require an active,
+healthy basket. Direct repayment remains available when conversion is unavailable.
 
 `quote.quoteAmount` estimates the USDG receipt or spend. `quote.request.limit`
 sets the aggregate minimum receipt for a borrow or maximum spend for a payment.
-`quote.constituents` includes the exact in-kind amounts, route estimates and
-per-leg USDG bounds. Origination fees are in shares and extension fees are in
-constituents. The v4 quote reflects pool and applicable hook fees and price
-impact. A breakdown of trading fees and price impact is unavailable from the
-quoter, and gas is a separate cost. Separate leg quotes can diverge from full
-execution when routes share pools.
+`quote.constituents` includes the in-kind amounts, route estimates, and per-leg
+USDG bounds. Origination fees are withheld from the gross draw in each selected
+asset. Extension fees are paid in constituents. The v4 quote reflects pool
+fees, applicable hook fees, and price impact. Separate leg quotes can diverge
+from full execution when routes share pools. The quoter does not itemize the
+trading fee or price impact. Gas is a separate cost.
 
 For a nonzero repayment or extension, `quote.approval` describes the USDG
 allowance to the configured conversion zap. If `quote.approval.transaction`
@@ -136,7 +147,8 @@ another extension of the same loan.
 Use `buildBorrowToQuoteCall`, `buildRepayWithQuoteCall` or
 `buildExtendWithQuoteCall` to encode custom compact requests. The raw calldata
 builders require callers to resolve and verify the market and routes, simulate
-execution, and verify the confirmed settlement.
+execution, and verify the confirmed settlement. Pass the basket's immutable
+asset order to the borrow and repayment builders.
 
 ## Basket credit fee allocation
 
@@ -150,9 +162,9 @@ share can be set to zero. Changes apply to future basket credit fees and emit
 The defaults allocate 4,500 basis points each to eligible basket wallets and
 eligible STATICS stakers. For each constituent the two amounts are calculated
 on the same gross fee and rounded down to raw token units. Treasury receives
-the remainder and each unavailable reward leg independently. The gross fee
-comes from backing released by the origination share burn, the full constituent
-fee received on extension, or the recovery penalty after the 20% caller share.
+the remainder and each unavailable reward leg independently. The split applies
+to the origination fee withheld from each gross draw, the constituent fee
+received on extension, and the recovery penalty after the 20% caller share.
 
 Use `decodeBasketCreditFeeDistributions(diamond, receipt.logs)` to read the actual
 allocations for each constituent from `BasketCreditFeeDistributed`. The event

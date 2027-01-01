@@ -106,9 +106,42 @@ const data = buildClaimBasketHolderRewardsCall(basketId, mask, basket.assets.len
 ```
 
 Read `spendableBalanceOf` before borrowing, transferring, or redeeming.
-`buildBorrowCall` and `buildBorrowAndProvideLiquidityCall` lock wallet shares.
-Repayment, extension, and recovery use the loan ID. Use the lending and wallet
-token error ABIs to decode borrower authorization and spendability failures.
+Each credit draw selects constituent amounts in raw token units. Pass the
+immutable `basket.assets` order to the SDK. An open uses `increase: false`.
+Use `increase: true` with its `loanId` to add principal before maturity, including
+when the loan ID is zero.
+
+```ts
+import { buildBorrowCall, buildRepayCall, quoteBorrow } from "@statics-protocol/sdk/basket-wallet";
+
+const selection = {
+  basketId,
+  increase: false,
+  gross: [{ asset: constituent, amount: 10_000n }],
+} as const;
+const preview = await quoteBorrow(client, diamond, borrower, basket.assets, selection);
+
+// Obtain borrower consent for both limits after showing the preview.
+const borrowData = buildBorrowCall(basket.assets, {
+  ...selection,
+  maxLockedShares: approvedTotalLock,
+  maxReleasedBackingUsed: approvedAssetCaps,
+}, borrower);
+
+const repayData = buildRepayCall(loanId, basket.assets, [{ asset: constituent, amount: 2_000n }]);
+```
+
+`preview` shows gross and net amounts, in-kind fees, total resulting lock,
+per-asset released backing use, and both current and maximum recovery burns.
+Omitted backing caps authorize zero for those assets. Repayment can come from
+any payer. For full repayment, use the current healthy `principals` vector
+from `readWalletLoan` and pair it with the returned assets. A stale overpayment
+reverts. Use `readWalletCredit` for recorded and required locks, spendable shares,
+and released backing, `buildOffsetCall` to reduce a loan with matching backing,
+and `buildClaimReleasedCall` to withdraw free backing. Index
+`WalletCreditLockChanged` from both the Diamond and the BasketToken. The
+BasketToken emits the lock reduction it performs during a debit after
+impairment. Simulate the prepared calldata before submission.
 
 Use `readBasketCreationConfigurationHash` to read the commitment from the Diamond,
 then `buildPrepareBasketTokenCall` to prepare the token. After verifying the
@@ -496,18 +529,17 @@ revenue is distributed permissionlessly through `distributePartnerRevenue`;
 the caller receives the configured tip from the accrued partner amount.
 
 `quoteRangeAmounts` mirrors Uniswap v4 `TickMath` and `SqrtPriceMath` input
-rounding. `quoteBorrowAndProvideLiquidity` combines those range amounts with
-the ordinary Statics loan and mint calculations, including the origination-fee
-burn that occurs before mint quoting. Its returned pool caps can be passed to
-`buildBorrowAndProvideLiquidityCall`, which sends each minted PositionManager
-NFT and refunds to the selected recipient. Re-read the pool price, basket
-supply, and onchain quotes immediately before simulation and submission.
+rounding. `quoteBorrowAndProvideLiquidity` combines range amounts with the net proceeds
+from your onchain `quoteBorrow` and the ordinary basket mint calculation. The
+net proceeds must cover the mint and every pool input in the same transaction.
+Pass the same draw and the returned pool caps to `buildBorrowAndProvideLiquidityCall`.
+The call sends each minted PositionManager NFT and excess proceeds to the LP
+recipient. Re-read pool prices, basket supply, and credit terms before simulation
+and submission.
 
-`quoteBorrow` returns the debt and creator-configured recovery-penalty shares
-as well as the collateral and principal vector. `quoteRecovery` mirrors the
-supply-sensitive backing reduction, unlocks collateral above debt plus
-penalty, and splits the realized penalty 20% to the caller and 80% to the
-protocol route. Onchain quotes remain authoritative.
+`quoteRecovery` reports the current burn, resulting wallet lock, unlocked
+unburned shares, per-asset penalty splits, and resulting free backing. The
+caller receives 20% of each realized penalty, rounded down.
 
 User-selected LP positions are ordinary PositionManager NFTs created by the
 installed manager. The generic manager validates their exact PoolKey against

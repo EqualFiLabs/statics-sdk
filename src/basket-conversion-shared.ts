@@ -187,12 +187,12 @@ export function copyRoutes(paths: readonly BasketConversionRoute[]): BasketConve
 
 export function validateConstituentRoutes(
   routes: readonly BasketConversionRoute[], assets: readonly Address[], quote: Address, hook: Address,
-  impairedAssets: readonly boolean[] = [],
+  impairedAssets: readonly boolean[] = [], selectedAssets?: readonly boolean[],
 ): void {
   if (routes.length !== assets.length) throw new Error("invalid constituent routes");
   const impairedCurrencies = new Set(assets.filter((_, index) => impairedAssets[index]).map(asset => asset.toLowerCase()));
   const healthyRoutes = routes.filter(({ currencies, pools }, index) => {
-    if (impairedAssets[index]) return false;
+    if (impairedAssets[index] || selectedAssets?.[index] === false) return false;
     if (currencies.length === 0 || !same(currencies[0], quote) ||
         !same(currencies[currencies.length - 1], assets[index]) || pools.some(pool => same(pool.hooks, hook))) {
       throw new Error("invalid constituent routes");
